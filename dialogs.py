@@ -1,0 +1,163 @@
+import json
+import os
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+)
+
+from atlas import game_root
+from catalog import GRADES
+from look import btn, col, row, txt
+from radar import data_home
+from version import VERSION
+from views import combo
+
+
+def load_prefs(home=None):
+    try:
+        p = json.loads(((home or data_home()) / "preferences.json").read_text("utf8"))
+        if isinstance(p, dict) and p.get("format") == 1:
+            return p
+    except (OSError, ValueError):
+        pass
+    return {"format": 1, "ratings": {}, "keywords": [], "favorites": [], "checked": {}, "recent": []}
+
+
+def save_prefs(p, home=None):
+    target = home or data_home()
+    target.mkdir(exist_ok=True, parents=True)
+    f = target / f"preferences-{os.getpid()}.tmp"
+    f.write_text(json.dumps(p, ensure_ascii=False, indent=2), "utf8")
+    f.replace(target / "preferences.json")
+
+
+class Settings(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("偏好设置与价值规则")
+        self.setMinimumWidth(515)
+        layout = col(self, 22, 10)
+        p = parent.prefs
+        self.scale = combo([("紧凑 · 13", 13), ("标准 · 15", 15), ("大号 · 16", 16), ("特大 · 18", 18)])
+        self.scale.setCurrentIndex(max(0, self.scale.findData(p.get("size", 15))))
+        layout.addLayout(row(txt("界面字号", "title"), 1, self.scale))
+        layout.addWidget(txt("本地地图与翻译", "title"))
+        self.root = QLineEdit(str(game_root(p.get("game")) or ""))
+        self.root.setPlaceholderText("包含 media 的 ProjectZomboid 游戏目录")
+        browse = btn("浏览", "folder")
+        browse.clicked.connect(self.browse)
+        layout.addLayout(row(self.root, browse))
+        layout.addWidget(
+            txt(
+                "会从对应 Steam 库和用户的 Zomboid/mods 读取可用地图与翻译。更换目录后请刷新当前存档。",
+                "sub",
+                True,
+            )
+        )
+        layout.addSpacing(8)
+        layout.addWidget(txt("关键词评级", "title"))
+        layout.addWidget(
+            txt(
+                "每行一条，写成“关键词 = 等级”。支持名称、物品 ID、模组 ID，忽略英文大小写。按从上到下首条命中，单品手动评级优先。",
+                "sub",
+                True,
+            )
+        )
+        self.rules = QPlainTextEdit()
+        self.rules.setPlainText("\n".join(k + " = " + GRADES[g] for k, g in p.get("keywords", [])))
+        self.rules.setPlaceholderText("传奇 = SS\nBase.ElectronicsMag4 = SSS\nSHDEquipment = A")
+        self.rules.setMinimumHeight(120)
+        layout.addWidget(self.rules)
+        layout.addWidget(
+            txt(
+                "可用等级    SSS    SS    S    A    B    普通      ·      评级是搜刮偏好，不代表生成概率。",
+                "sub",
+                True,
+            )
+        )
+        layout.addSpacing(6)
+        layout.addWidget(txt(f"版本 {VERSION}    ·    本地缓存与个人标记\n{data_home()}", "sub", True))
+        save = btn("保存", "", "", "teal")
+        save.clicked.connect(self.apply)
+        cancel = btn("取消")
+        cancel.clicked.connect(self.reject)
+        layout.addLayout(row(1, cancel, save))
+
+    def browse(self):
+        d = QFileDialog.getExistingDirectory(self, "选择游戏目录", self.root.text())
+        if d:
+            self.root.setText(d)
+
+    def apply(self):
+        root = self.root.text().strip()
+        if root and not (Path(root) / "media/maps").is_dir():
+            QMessageBox.warning(self, "路径无效", "请选择包含 media/maps 的游戏根目录。")
+            return
+        rules = []
+        for n, s in enumerate(self.rules.toPlainText().splitlines(), 1):
+            if not s.strip():
+                continue
+            pattern, sep, grade = s.rpartition("=")
+            grade = grade.strip().upper()
+            if not sep or not pattern.strip() or grade not in GRADES:
+                QMessageBox.warning(self, "规则格式有误", f"请检查第 {n} 行。示例  传奇 = SS")
+                return
+            rules.append([pattern.strip(), GRADES.index(grade)])
+        self.parent().prefs.update(game=root, keywords=rules, size=self.scale.currentData())
+        self.accept()
+
+
+def report(w):
+    s = w.stats
+    rows = [
+        w.name,
+        "适配 B42.22.2   /   存档区块格式  "
+        + "、".join(f"{v} × {n:,}" for v, n in sorted(w.versions.items())),
+        f"共解析 {len(w.chunks):,} 个区块，复用 {w.cached:,} 个，跳过 {sum(w.skipped.values()):,} 个。用时 {w.elapsed:.1f} 秒。",
+        f"字典共 {len(w.ids):,} 种物品，实际匹配 {len(w.hits):,} 种。",
+        "",
+        f"地图容器  ·  {s['boxes']:,} 个，其中 {s['full']:,} 个非空，{s['stacks']:,} 条物品记录",
+        f"已推算 XYZ 的非空容器 {s['tile']:,} 个，仅 XY {s['xy']:,} 个，仅区块 {s['chunk']:,} 个。",
+        f"车辆  ·  {len(w.cars):,} 辆，{s['vehicle_full']:,} 个非空容器，{s['vehicle_stacks']:,} 条记录",
+        f"总件数  ·  {s['quantity']:,}    角色  ·  {len(w.players)} 名",
+        f"已覆盖的地下室入口线索 {len(w.atlas.entries)} 处，定位到封板 {len(w.barricades)} 处。",
+        "",
+        f"建筑汇总  ·  {len(w.atlas.town.houses):,} 栋，{sum(bool(b.places) for b in w.atlas.town.houses.values()):,} 栋有物资。",
+        f"自动幸存者屋候选  ·  高度疑似 {sum(b.signal == 2 for b in w.atlas.town.clues)} 栋，可能 {sum(b.signal == 1 for b in w.atlas.town.clues)} 栋。此处不含手动修改。",
+        "住宅布局、外墙木板与到访、探索标记只能提供线索。进入建筑页可确认或排除。",
+        "建筑使用能归属到具体房间的物资。清单按需选点，包含可定位的车内与室外物资，虚线不判断通行条件。",
+        "",
+        "地图来源",
+        "、".join(w.atlas.maps) or "无本机地图，使用坐标网格",
+        "",
+        "读取提示",
+        *[f"· {v}" for v in w.warnings],
+        "· 深色区域表示缺少已解析区块，无法判断那里有什么物品。地图资源只在存档覆盖区域周边加载。",
+        "· 地图按容器结构与楼层位掩码推算位置。车辆使用车辆中心格。楼层 Z=0 为一楼，负数是地下室。问号表示位置不完整。",
+        "· 只统计已保存且能通过结构检查的具名容器。暂不统计地面散落物、角色、尸体和包内嵌套物品。封板可能由玩家放置。",
+        "· 翻译与房间来自本机资源，可能跟服务器版本不同。模组 ID 取自存档字典。等级可在设置和物品详情中调整。",
+        "· 点击色点或标签查看物资，点击数量放大，滚轮缩放，左键拖动，右键设参照点。",
+        "· Ctrl+F 搜索，空格组合关键词，逗号查多种物品。回车保存搜索词。Ctrl+B 收起侧栏，Esc 返回，Ctrl+Z 撤销标记，F5 刷新。",
+    ]
+    return "\n".join(rows)
+
+
+def show_report(parent):
+    d = QDialog(parent)
+    d.setWindowTitle("扫描详情与数据范围")
+    d.resize(575, 600)
+    box = col(d, 18, 12)
+    box.addWidget(txt("本次扫描", "title"))
+    msg = QPlainTextEdit()
+    msg.setReadOnly(True)
+    msg.setPlainText(report(parent.w))
+    box.addWidget(msg, 1)
+    close = btn("关闭", "", "", "teal")
+    close.clicked.connect(d.accept)
+    box.addLayout(row(1, close))
+    d.exec()
