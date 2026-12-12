@@ -219,6 +219,7 @@ def export_buildings(path, w, page, clues=False):
                 "本机已搜",
                 "判断依据",
                 "建筑键",
+                "地面散落件数",
             ]
         )
         for n, b in enumerate(houses, 1):
@@ -235,7 +236,7 @@ def export_buildings(path, w, page, clues=False):
                         len(b.wood),
                         len(b.metal),
                         b.rooms,
-                        len(b.places),
+                        sum(not p.ground for p in b.places),
                         len(b.counts),
                         b.total,
                         b.premium,
@@ -245,6 +246,7 @@ def export_buildings(path, w, page, clues=False):
                         "是" if b.key in page["done"] else "否",
                         b.reason(),
                         b.key,
+                        sum(p.ground for p in b.places),
                     ],
                 )
             )

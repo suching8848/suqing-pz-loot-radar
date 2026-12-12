@@ -3,6 +3,7 @@
 import math
 import time
 import traceback
+from copy import deepcopy
 from functools import partial
 from pathlib import Path
 
@@ -33,11 +34,21 @@ from PySide6.QtWidgets import (
 import atlas
 from catalog import GRADES, KINDS, level_name
 from comparison import compare
+from coverage_info import (
+    summary as data_summary,
+    guidance,
+    can_ignore_preset,
+    preset_ignored,
+    preset_title,
+    preset_notes,
+    set_preset_ignored,
+)
 from dialogs import Settings, load_prefs, save_prefs, show_report
 from discovery import Result, collect, heading, stamp
 from look import Motif, btn, col, grade_color, icon, logo, recolor, row, theme, txt
 from radar import Query, analyze, data_home, export_csv
-from sources import Cancelled, ChooseWorld, InvalidSave, NoDictionary, local_saves
+from sources import Cancelled, ChooseWorld, InvalidSave, NoDictionary, local_saves, revision
+from watch import PendingWrite, Watch, WorldChanged, refresh_snapshot
 from version import TITLE, VERSION
 from views import Canvas, Model, ResultDelegate, combo, distance, shorten
 from workspace import Planner
@@ -122,6 +133,12 @@ class Window(QMainWindow):
         self.pending = None
         self.drill = None
         self.offline = offline
+        self.watch = Watch()
+        self.auto_job = None
+        self.auto_epoch = 0
+        self.auto_timer = QTimer(self)
+        self.auto_timer.setSingleShot(True)
+        self.auto_timer.timeout.connect(self.auto_poll)
         self.setWindowTitle(TITLE + "  v" + VERSION)
         self.setWindowIcon(QIcon(logo()))
         self.setMinimumSize(940, 620)
@@ -232,10 +249,13 @@ class Window(QMainWindow):
         hero.setMaximumHeight(288)
         lay = col(hero, 34, 10)
         lay.addStretch(1)
-        lay.addWidget(txt("PROJECT ZOMBOID    /    LOCAL MAP     03", "heroTag"))
-        lay.addWidget(txt("把存档拖到这里，查看物资分布", "hero"))
+        lay.addWidget(txt("PROJECT ZOMBOID    /    LOCAL MAP     04", "heroTag"))
+        lay.addWidget(txt("拖入存档，查找物资和设备", "hero"))
         lay.addWidget(
-            txt("支持 ZIP、TAR.GZ、完整存档或 map 目录。原始存档只读，数据留在本机。", "heroSub")
+            txt(
+                "推荐完整存档目录或 ZIP、TAR.GZ。单独复制 map 会缺数据。只读扫描，数据留在本机。",
+                "heroSub",
+            )
         )
         lay.addSpacing(12)
         arc = btn("打开存档压缩包", "import", "", "mint")
@@ -286,9 +306,9 @@ class Window(QMainWindow):
                 add(Path(entry[0]), "最近打开", *entry[1:])
             # List only panel-style exports in the user's Desktop directory.
             desk = Path.home() / "Desktop"
-            for p in sorted(desk.glob("archive-*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)[
-                :3
-            ]:
+            for p in sorted(
+                desk.glob("archive-*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True
+            )[:3]:
                 add(p, "桌面备份")
             for p in local_saves()[:30]:
                 add(p, "本机联机" if p.parent.name == "Multiplayer" else "本机单人")
@@ -333,6 +353,26 @@ class Window(QMainWindow):
 
     def setup_work(self):
         outer = col(self.work)
+        self.gap_bar = QFrame()
+        self.gap_bar.setObjectName("gapNotice")
+        self.gap_bar.setStyleSheet(
+            "QFrame#gapNotice { background: #fff1d2; border-bottom:1px solid #e3bb68; } QLabel { background: transparent; color:#713c04; font-weight:600; }"
+        )
+        self.gap_text = txt("", wrap=True)
+        self.gap_action = btn("查看缺项与补齐方法", "", "查看数据范围并选择完整存档", "chip")
+        self.gap_action.clicked.connect(lambda: show_report(self))
+        self.gap_ignore = btn(
+            "忽略", "", "仅忽略这个世界当前的地图顺序提醒。可在扫描详情中恢复。", "chip"
+        )
+        self.gap_ignore.setAccessibleName("忽略此世界的地图顺序提醒")
+        self.gap_ignore.clicked.connect(lambda: self.set_map_notice_ignored(True))
+        panel = row(self.gap_text, self.gap_action, self.gap_ignore)
+        panel.setStretch(0, 1)
+        panel.setContentsMargins(15, 4, 12, 4)
+        self.gap_bar.setLayout(panel)
+        self.gap_bar.hide()
+        self.pending_gaps = {}
+        outer.addWidget(self.gap_bar)
         self.split = QSplitter(Qt.Orientation.Horizontal)
         self.split.setHandleWidth(4)
         self.split.setChildrenCollapsible(False)
@@ -371,6 +411,12 @@ class Window(QMainWindow):
         foot.addWidget(self.xy)
         foot.addSpacing(6)
         foot.addWidget(self.undo_b)
+        self.auto_b = QCheckBox("自动刷新")
+        self.auto_b.setChecked(bool(self.prefs.get("auto_refresh", False)))
+        self.auto_b.setAccessibleName("自动刷新存档")
+        self.auto_b.toggled.connect(self.auto_toggle)
+        self.auto_state()
+        foot.addWidget(self.auto_b)
         foot.addWidget(self.info)
         foot.addWidget(self.recheck)
         self.canvas.moved.connect(self.xy.setText)
@@ -409,7 +455,10 @@ class Window(QMainWindow):
         self.radius = combo(
             [("不限距离", 0)] + [(f"{n} 格内", n) for n in (50, 100, 250, 500, 1000, 2000)]
         )
-        self.source = combo([("全部来源", ""), ("地图容器", "map"), ("仅车辆", "cars")])
+        self.source = combo(
+            [("全部来源", ""), ("地图容器", "map"), ("地面散落", "ground"), ("仅车辆", "cars")]
+        )
+        self.source.setToolTip("地面散落包含地面和桌面等位置的独立摆放物。")
         self.mod = combo([("全部模组", "")])
         self.starred = btn("关注", "star", "仅显示关注的 ID", "chip")
         self.starred.setCheckable(True)
@@ -585,7 +634,7 @@ class Window(QMainWindow):
         self.copy.clicked.connect(lambda: self.copy_pos(False))
         self.tele = btn("复制指令", "", "仅复制到剪贴板，不会在游戏中执行", "chip")
         self.tele.clicked.connect(lambda: self.copy_pos(True))
-        self.mark = btn("标已搜刮", "check", "仅在本机标记此容器", "chip")
+        self.mark = btn("标已搜刮", "check", "仅在本机标记此容器或散落物", "chip")
         self.mark.clicked.connect(self.mark_place)
         self.prev = btn("", "prev", "此处上一条", "pad")
         self.prev.clicked.connect(lambda: self.cycle(-1))
@@ -687,9 +736,132 @@ class Window(QMainWindow):
                 except OSError as e:
                     QMessageBox.warning(self, "导出失败", str(e))
 
-    def start_scan(self, path, root=None, dictionary=None, reset=False, current=None, refresh_state=None):
+    def auto_state(self, label="自动刷新", tip=""):
+        self.auto_b.setText(label)
+        self.auto_b.setToolTip(tip or "后台检查存档和字典的变化，等写入稳定后刷新。对比期间暂停。")
+
+    def auto_cancel(self):
+        self.auto_timer.stop()
+        self.watch.pending = None
+        self.auto_epoch += 1
+        if self.auto_job:
+            self.auto_job.requestInterruption()
+
+    def auto_schedule(self, delay=15000):
+        if not self.offline and not self.closing and self.w and self.auto_b.isChecked():
+            self.auto_timer.start(delay)
+
+    def auto_toggle(self, enabled):
+        self.auto_cancel()
+        self.prefs["auto_refresh"] = enabled
+        self.remember()
+        self.auto_state("自动 · 已开" if enabled else "自动刷新")
+        if enabled:
+            self.auto_schedule(250)
+
+    def auto_ready(self):
+        return (
+            self.auto_b.isChecked()
+            and self.w
+            and not self.closing
+            and not self.worker
+            and not self.diff
+            and self.pages.currentWidget() is self.work
+            and not QApplication.activeModalWidget()
+            and not QApplication.activePopupWidget()
+        )
+
+    def auto_poll(self):
+        if self.auto_job or not self.auto_ready():
+            if self.diff and self.auto_b.isChecked():
+                self.auto_state("对比暂停", "为保留对比结果，自动刷新已暂停。按 F5 结束对比并刷新。")
+            self.auto_schedule(3000)
+            return
+        self.auto_run(False)
+
+    def auto_run(self, scan):
+        old, target, prefs, cache = self.w, self.watch.pending, deepcopy(self.prefs), self.home / "cache"
+
+        def progress(*args):
+            if QThread.currentThread().isInterruptionRequested():
+                raise Cancelled()
+
+        def run():
+            progress()
+            if scan:
+                return refresh_snapshot(old, target, prefs, cache, progress)
+            return revision(old.path, old.dictionary, progress)
+
+        if scan:
+            self.auto_state("后台刷新中", "可以继续查看原结果。取消勾选可停止自动刷新。")
+        self.auto_job = Work(run, (self.auto_epoch, old, scan, prefs))
+        self.auto_job.finished.connect(self.auto_done)
+        self.auto_job.start()
+
+    def auto_done(self):
+        task = self.auto_job
+        self.auto_job = None
+        task.deleteLater()
+        if self.closing:
+            self.close()
+            return
+        epoch, old, scan, prefs = task.token
+        if epoch != self.auto_epoch or old is not self.w:
+            return
+        if not self.auto_ready():
+            self.watch.pending = None
+            self.auto_state("自动 · 暂停")
+            self.auto_schedule(3000)
+            return
+        if task.error:
+            self.watch.pending = None
+            if isinstance(task.error, NoDictionary):
+                self.show_gaps({"dictionary": "缺少有效字典"})
+            elif getattr(task.error, "gaps", None):
+                self.show_gaps(task.error.gaps)
+            elif isinstance(task.error, (InvalidSave, OSError)) and not isinstance(
+                task.error, WorldChanged
+            ):
+                self.show_gaps({"source": "未能更新"})
+            if isinstance(task.error, WorldChanged):
+                self.auto_state("世界已更换", str(task.error))
+                return
+            status = "等待写入" if isinstance(task.error, PendingWrite) else "稍后重试"
+            self.auto_state(status, f"已保留上次结果。{task.error}")
+            self.auto_schedule(30000)
+            return
+        if not scan:
+            decision = self.watch.observe(old.revision, task.value)
+            if decision == "same" and self.pending_gaps:
+                self.show_gaps()
+            if decision == "scan":
+                return self.auto_run(True)
+            if decision == "settle":
+                self.auto_state("等待稳定", "检测到变化。等待 3 秒后再次核对。")
+                return self.auto_schedule(3000)
+            if decision == "busy":
+                self.auto_state("等待写入", "数据库日志仍在写入，当前结果暂时保留。")
+            else:
+                self.auto_state("自动 · 已开", f"上次核对 {time.strftime('%H:%M:%S')}，未发现新变化。")
+            self.auto_schedule()
+            return
+        if any(prefs.get(k) != self.prefs.get(k) for k in ("game", "ratings", "keywords")):
+            self.auto_state("等待稳定", "筛选偏好已更改，将按新设置重新读取。")
+            self.auto_schedule(3000)
+            return
+        # Snapshot at delivery time, not scan start. The player may have moved
+        # the view, changed filters, marked a building or edited the list.
+        self.pending = self.snapshot()
+        self.timer.stop()
+        self.bind(task.value)
+        self.auto_state("已刷新 " + time.strftime("%H:%M"), "已更新物资和路线，保留当前视野和筛选。")
+
+    def start_scan(
+        self, path, root=None, dictionary=None, reset=False, current=None, refresh_state=None
+    ):
         if self.worker:
             return
+        self.auto_cancel()
         self.timer.stop()
         self.serial += 1
         self.again = False
@@ -729,6 +901,8 @@ class Window(QMainWindow):
             b.setEnabled(bool(self.w or job.result))
         if job.result and job.current:
             self.diff = job.result
+            if self.auto_b.isChecked():
+                self.auto_state("对比暂停", "按 F5 结束对比并恢复自动刷新。")
             self.pages.setCurrentWidget(self.work)
             self.changebar.show()
             self.only_added.setChecked(False)
@@ -741,6 +915,7 @@ class Window(QMainWindow):
         self.pages.setCurrentWidget(self.work if self.w else self.landing)
         if self.w:
             self.filter()
+        self.auto_schedule()
         exc = job.error
         if isinstance(exc, Cancelled):
             return
@@ -765,7 +940,34 @@ class Window(QMainWindow):
         else:
             QMessageBox.warning(self, "未能导入存档", str(exc) or "文件无法读取，请检查格式和完整性。")
 
+    def show_gaps(self, pending=None):
+        self.pending_gaps = pending or {}
+        issues = self.pending_gaps or self.w.gaps
+        preset = can_ignore_preset(self.w, pending)
+        visible = bool(issues) or (preset and not preset_ignored(self.w, self.prefs))
+        title = preset_title(self.w) if preset else data_summary(issues)
+        if pending:
+            title = "当前显示上次结果   ·   " + title
+        self.gap_text.setText(title)
+        self.gap_action.setText("查看详情" if preset else "查看缺项与补齐方法")
+        self.gap_action.setToolTip(
+            "查看本次扫描使用的地图顺序" if preset else "查看数据范围并选择完整存档"
+        )
+        self.gap_ignore.setVisible(preset and visible)
+        self.gap_bar.setToolTip("\n".join(preset_notes(self.w) if preset else guidance(issues)))
+        self.gap_bar.setVisible(visible)
+
+    def set_map_notice_ignored(self, ignored):
+        if not self.w or not can_ignore_preset(self.w, self.pending_gaps):
+            return
+        set_preset_ignored(self.w, self.prefs, ignored)
+        self.remember()
+        self.show_gaps()
+        if ignored:
+            self.toast("已忽略此世界的地图顺序提醒，可在“扫描详情”中恢复。")
+
     def bind(self, w):
+        self.auto_cancel()
         self.filling = True
         state = self.pending
         self.pending = None
@@ -774,11 +976,13 @@ class Window(QMainWindow):
         self.drill = None
         self.result = None
         self.restore_key = None
-        self.last_mark = None
-        self.undo_b.hide()
+        if not state:
+            self.last_mark = None
+            self.undo_b.hide()
         self.pathbar.hide()
         self.near = []
         self.w = w
+        self.show_gaps()
         self.model.replace(w, Result([], {}, ({}, {}), 0, {}), [], False)
         self.results.hide()
         self.nothing.hide()
@@ -796,7 +1000,7 @@ class Window(QMainWindow):
         for n, *_ in w.players:
             self.actor.addItem(n)
         if not w.players:
-            self.actor.addItem("无角色数据")
+            self.actor.addItem("角色位置未读取" if "players.db" in w.gaps else "无存活角色")
         self.actor.setEnabled(bool(w.players))
         self.radius.setEnabled(bool(w.players))
         self.floor.clear()
@@ -809,6 +1013,8 @@ class Window(QMainWindow):
         self.mod.addItem("全部模组", "")
         for m in sorted({w.items[r].mod for r in w.hits}, key=str.lower):
             self.mod.addItem(m if m != "pz-vanilla" else "原版物品", m)
+        self.layer_actions["cars"].setEnabled(w.has_vehicles)
+        self.layer_actions["basement"].setEnabled("map_basements.bin" not in w.gaps)
         self.canvas.bind(w)
         for k, a in self.layer_actions.items():
             self.canvas.scene.options[k] = a.isChecked()
@@ -818,8 +1024,9 @@ class Window(QMainWindow):
         else:
             self.reset()
         self.planner.bind(w, bool(state))
+        cars = f"车内 {w.stats['vehicle_stacks']:,} 条" if w.has_vehicles else "车内物资未读取"
         self.stats.setText(
-            f"{len(w.chunks):,} 区块   ·   地图 {w.stats['stacks']:,} 条   ·   车内 {w.stats['vehicle_stacks']:,} 条   ·   自动候选 {len(w.atlas.town.clues)} 栋   ·   {w.elapsed:.1f} 秒"
+            f"{len(w.chunks):,} 区块   ·   容器 {w.stats['stacks']:,} 条   ·   散落 {w.stats['ground']:,} 件   ·   {cars}   ·   自动候选 {len(w.atlas.town.clues)} 栋   ·   {w.elapsed:.1f} 秒"
         )
         self.stats.setToolTip(self.stats.text())
         self.info.setText("扫描详情" + (f" ({len(w.warnings)})" if w.warnings else ""))
@@ -835,6 +1042,8 @@ class Window(QMainWindow):
             QTimer.singleShot(0, self.refit)
         if not self.offline:
             self.prepare_icons(w)
+            self.auto_state("自动 · 已开" if self.auto_b.isChecked() else "自动刷新")
+            self.auto_schedule()
 
     def refit(self):
         if self.w:
@@ -870,6 +1079,10 @@ class Window(QMainWindow):
             self.pages.setCurrentWidget(self.work)
             if self.side.isHidden():
                 self.collapse()
+            if self.planner.mode == "machine":
+                self.planner.machine_query.setFocus()
+                self.planner.machine_query.selectAll()
+                return
             if self.planner.mode != "loot":
                 self.planner.switch("loot")
             self.search.setFocus()
@@ -1128,7 +1341,9 @@ class Window(QMainWindow):
             h = self.model.rows[n]
             if self.model.groups[h.rid][0] > h.count:
                 indices = self.result.positions(h.rid)
-                self.show_positions(indices, self.w.items[h.rid].name, ("item", self.w.items[h.rid].code))
+                self.show_positions(
+                    indices, self.w.items[h.rid].name, ("item", self.w.items[h.rid].code)
+                )
         self.select(n, True)
 
     def closeup(self, idx):
@@ -1162,6 +1377,7 @@ class Window(QMainWindow):
         self.w.center(index)
         self.planner.invalidate()
         self.planner.list_houses()
+        self.planner.list_devices()
         if self.planner.mode == "pins":
             self.planner.list_pins()
         self.canvas.player()
@@ -1271,7 +1487,10 @@ class Window(QMainWindow):
         def work():
             return collect(w, q, prefs, diff=diff, view=view, checkpoint=checkpoint)
 
-        if not self.offline and w.stats["stacks"] + w.stats["vehicle_stacks"] > 50000:
+        if (
+            not self.offline
+            and w.stats["stacks"] + w.stats["ground"] + w.stats["vehicle_stacks"] > 50000
+        ):
             self.count.setText("正在筛选…")
             self.search_job = Work(work, self.serial)
             self.search_job.finished.connect(self.finish_search)
@@ -1315,7 +1534,7 @@ class Window(QMainWindow):
         compact = f"{len(hits) / 10000:.1f} 万" if len(hits) >= 100000 else f"{len(hits):,}"
         self.count.setText(f"{len(result.groups):,} 种 · {compact} 条")
         self.count.setToolTip(
-            f"{len(result.groups):,} 种，{len(hits):,} 条，{result.count:,} 件，{len(result.indexed[0]):,} 个容器"
+            f"{len(result.groups):,} 种，{len(hits):,} 条，{result.count:,} 件，{len(result.indexed[0]):,} 处物资"
         )
         self.results.setVisible(bool(hits))
         self.nothing.setVisible(not hits)
@@ -1325,9 +1544,15 @@ class Window(QMainWindow):
             else (
                 "还没有匹配的关注物品，试试在详情页点关注。"
                 if self.starred.isChecked()
+                else "散落物大多为普通评级，试试切换到全部评级。"
+                if self.source.currentData() == "ground" and self.rank.currentData()
                 else "当前为" + self.rank.currentText() + "，可放宽筛选或换个关键词。"
             )
         )
+        if not hits and self.source.currentData() == "cars" and not self.w.has_vehicles:
+            self.count.setText("车辆数据未读取")
+            self.count.setToolTip("请查看上方数据提示")
+            self.empty_msg.setText("车内物资未读取。请打开含有可用 vehicles.db 的完整存档。")
         s = self.canvas.scene
         s.floor = self.floor.currentData()
         s.selected = None
@@ -1410,8 +1635,9 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         self.closing = True
+        self.auto_cancel()
         self.timer.stop()
-        active = [task for task in (self.worker, self.art_job, self.search_job) if task]
+        active = [task for task in (self.worker, self.art_job, self.search_job, self.auto_job) if task]
         if active:
             for task in active:
                 task.requestInterruption()
@@ -1459,13 +1685,13 @@ class Window(QMainWindow):
         self.follow.setIcon(
             icon("star", "#b67c19" if star else ("#c1ddd3" if self.model.dark else "#42605f"))
         )
-        txtloc = f"{b.coords}   ·   {b.room} / {b.kind}"
+        txtloc = f"{b.coords}{b.entrance}   ·   {b.room} / {b.kind}"
         if distance(b):
             txtloc += "   ·   " + heading(self.w, b) + " " + distance(b)
         shorten(self.loc, txtloc, min(424, self.canvas.width() - 118))
         shorten(
             self.identifier,
-            f"{b.status}   ·   {i.code}    /    {i.mod}    /    {b.source}   +{h.off}",
+            f"{level_name(b.z)} · {b.status}   ·   {i.code}    /    {i.mod}    /    {b.source}   +{h.off}",
             min(424, self.canvas.width() - 118),
         )
         self.house_b.setEnabled(bool(b.building))
@@ -1559,7 +1785,7 @@ class Window(QMainWindow):
             self.toast("已撤销本机搜刮标记")
         else:
             checked.append(k)
-            self.toast("已标记此容器，可按 Ctrl+Z 撤销")
+            self.toast("已标记此处，可按 Ctrl+Z 撤销")
         self.remember()
         if self.hidden.isChecked():
             self.filter()

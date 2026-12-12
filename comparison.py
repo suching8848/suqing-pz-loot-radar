@@ -7,6 +7,7 @@ import csv
 from radar import safe
 from catalog import GRADES
 from sources import InvalidSave
+from coverage_info import summary as data_summary
 
 
 @dataclass(slots=True)
@@ -18,15 +19,17 @@ class Difference:
     rows: list = field(default_factory=list)
     counts: Counter = field(default_factory=Counter)
     increased: set = field(default_factory=set)
+    caveats: list = field(default_factory=list)
 
     def summary(self):
         t = self.counts
+        note = "".join(line + "\n" for line in self.caveats)
         return (
-            f"当前   {self.after}\n旧档   {self.before}\n\n"
+            note + f"当前   {self.after}\n旧档   {self.before}\n\n"
             f"已解析区块   新覆盖 {self.new_chunks:,}   ·   本次未覆盖 {self.absent_chunks:,}\n"
             f"同范围物品   增加 {t['增加']:,} 件   ·   减少 {t['减少']:,} 件\n"
             f"新覆盖范围   {t['新覆盖']:,} 件   ·   本次未覆盖范围上次有 {t['未覆盖']:,} 件\n\n"
-            "按物品 ID 和容器比较。两次位置精度不一致时，同种物品按 8×8 区块合计。车辆按车辆 ID 和容器比较。\n"
+            "按物品 ID 和容器或散落物标识比较。两次位置精度不一致时，同种物品按 8×8 区块合计。车辆按车辆 ID 和容器比较。\n"
             "减少可能来自搬运或物资刷新。未覆盖表示缺少可比数据。新增筛选显示关联位置的当前物资，差额见 CSV。"
         )
 
@@ -44,7 +47,7 @@ class Difference:
                     "数量变化",
                     "位置或区块",
                     "房间或车辆",
-                    "容器",
+                    "容器或散落物",
                     "来源",
                 ]
             )
@@ -64,7 +67,14 @@ def compare(old, new, progress=lambda *args: None):
     d = Difference(
         old.path.name, new.path.name, len(new.chunks - old.chunks), len(old.chunks - new.chunks)
     )
-    vehicles_ok = old.has_vehicles and new.has_vehicles
+    for name, w in (("旧档", old), ("当前", new)):
+        if w.gaps:
+            d.caveats.append(f"{name} · {data_summary(w.gaps)}")
+    vehicles_ok = (
+        old.has_vehicles and new.has_vehicles and all("vehicles.db" not in w.gaps for w in (old, new))
+    )
+    if not vehicles_ok:
+        d.caveats.append("缺少可用的 vehicles.db，车内物资未纳入差额。")
 
     def groups(w):
         return {w.items[rid].code: ls for rid, ls in w.hits.items()}

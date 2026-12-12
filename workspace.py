@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from cartography import label, panel
 from catalog import GRADES, level_name
 from discovery import matches, terms
+from machines import filtered, export_machines
 from look import btn, col, grade_color, row, txt
 from planning import active, allocations, book, label_for, plan, set_done, status
 from views import combo, shorten
@@ -186,7 +187,13 @@ class Planner:
         self.nav = {}
         self.stack = QStackedWidget()
         self.sections = {}
-        for key, title in (("loot", "物资"), ("house", "建筑"), ("plan", "清单"), ("pins", "地标")):
+        for key, title in (
+            ("loot", "物资"),
+            ("house", "建筑"),
+            ("machine", "设备"),
+            ("plan", "清单"),
+            ("pins", "地标"),
+        ):
             tab = action(title, partial(self.switch, key), role="round")
             tab.setCheckable(True)
             tab.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -200,6 +207,7 @@ class Planner:
         outer.addWidget(strip)
         outer.addWidget(self.stack, 1)
         self.houses_page()
+        self.devices_page()
         self.plan_page()
         self.pins_page()
         host.canvas.navigate.connect(self.navigate)
@@ -207,6 +215,7 @@ class Planner:
     def bind(self, w, keep=False):
         mode = self.mode if keep else "loot"
         house = self.home.key if keep and self.home else None
+        device = self.scene.active_machine if keep and hasattr(self, "scene") else None
         routed = bool(keep and self.journey)
         self.w = w
         self.home = None
@@ -215,9 +224,12 @@ class Planner:
         self.scene = self.host.canvas.scene
         self.page = book(self.host.prefs, w.uid)
         self.scene.page = self.page
+        self.scene.active_machine = device
         self.codes = {w.items[r].code: r for r in w.hits}
         self.update_clues()
         if not keep:
+            self.machine_query.clear()
+            self.machine_type.setCurrentIndex(0)
             self.build_query.clear()
             self.build_mode.setCurrentIndex(0)
             self.want_search.clear()
@@ -257,12 +269,15 @@ class Planner:
             and host.canvas.height() > host.canvas.floors.y() + host.canvas.floors.height() + 55
         )
         host.show_results.setText(
-            dict(loot="定位结果", house="定位建筑", plan="查看路线", pins="定位地标")[mode]
+            dict(
+                loot="定位结果", house="定位建筑", machine="定位设备", plan="查看路线", pins="定位地标"
+            )[mode]
         )
         host.show_results.setToolTip(
             dict(
                 loot="缩放到匹配结果与角色",
                 house="查看当前列表的全部建筑",
+                machine="查看筛选出的全部设备",
                 plan="查看各站与起点",
                 pins="查看全部个人地标",
             )[mode]
@@ -276,7 +291,9 @@ class Planner:
                 self.steps.clearSelection()
                 self.details_b.setEnabled(False)
                 self.enter_b.setEnabled(False)
-                self.at_stop.setText("选择站点可查看具体容器和应取数量。")
+                self.at_stop.setText("选择站点可查看取物位置和应取数量。")
+        if mode == "machine":
+            self.list_devices()
         if mode == "pins":
             self.list_pins()
         if mode == "loot" and host.view_only.isChecked():
@@ -292,6 +309,9 @@ class Planner:
     def navigate(self, kind, key):
         if kind == "house":
             self.open_house(key)
+        elif kind == "machine":
+            self.reveal("machine")
+            self.open_device(key)
         elif kind == "pin":
             self.reveal("pins")
             self.list_pins(key)
@@ -309,6 +329,8 @@ class Planner:
             )
             if self.home:
                 return self.focus_home(self.home)
+        elif self.mode == "machine":
+            points = [(m.position[0] + 0.5, m.position[1] + 0.5) for m in self.scene.devices]
         elif self.mode == "pins":
             points = [(k["x"] + 0.5, k["y"] + 0.5) for k in self.page["pins"]]
         else:
@@ -323,6 +345,10 @@ class Planner:
 
     def update_level(self):
         if self.mode == "loot":
+            return
+        if self.mode == "machine":
+            m = self.w.machines.get(self.scene.active_machine)
+            self.host.place_title.setText("设备 · " + (level_name(m.z) if m else "全部楼层"))
             return
         title = {"house": "建筑", "plan": "路线", "pins": "地标"}[self.mode]
         self.host.place_title.setText(title + " · " + level_name(self.scene.floor_z()))
@@ -347,6 +373,109 @@ class Planner:
         self.scene.shelters.sort(key=lambda b: status(b, self.page))
         self.nav["house"].setToolTip(f"整栋物资 · {len(self.scene.shelters)} 栋幸存者屋候选及确认")
         self.nav["plan"].setToolTip(f"购物清单 · {len(active(self.page))} 项已选")
+
+    def devices_page(self):
+        layout = col(self.sections["machine"], 12, 8)
+        self.machine_type = combo(
+            [("全部设备", ""), ("发电机", "发电机"), ("熔炉与高炉", "熔炉"), ("织布机", "织布机")]
+        )
+        self.machine_query = QLineEdit()
+        self.machine_query.setClearButtonEnabled(True)
+        self.machine_query.setPlaceholderText("名称、坐标、房间或 ID")
+        self.machine_query.setAccessibleName("搜索已放置的设备")
+        layout.addLayout(row(self.machine_type, self.machine_query))
+        self.machine_count = txt("", "title", True)
+        layout.addWidget(self.machine_count)
+        self.device_list = ListBox(self.open_device)
+        layout.addWidget(self.device_list, 1)
+        self.device_desc = txt("", "sub", True)
+        self.device_desc.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.device_desc)
+        self.device_copy = action("复制坐标", self.copy_device)
+        self.device_pin = action("设为地标", self.pin_device)
+        self.device_export = action("导出列表", self.export_devices, tip="导出当前筛选的设备坐标 CSV")
+        layout.addLayout(row(self.device_copy, self.device_pin, self.device_export, gap=5))
+        layout.addWidget(
+            txt("只查已保存区块内的原版设备。查找收在容器或车辆里的发电机，请切换到物资。", "sub", True)
+        )
+        self.machine_type.currentIndexChanged.connect(self.list_devices)
+        self.machine_query.textChanged.connect(self.list_devices)
+        self.machine_query.returnPressed.connect(self.first_device)
+
+    def list_devices(self, *_):
+        if not self.w or self.mode != "machine":
+            return
+        s = self.scene
+        s.devices = filtered(self.w, self.machine_query.text(), self.machine_type.currentData())
+        rows = []
+        for m in s.devices:
+            dist = m.distance(self.w.origin)
+            tag = f"{round(dist):,} 格" if math.isfinite(dist) else ""
+            if m.expected != len(m.parts):
+                tag = "待核实"
+            rows.append((m.key, m.name, m.coords + "  ·  " + m.state, tag, -1, m.tooltip))
+        if s.active_machine not in {m.key for m in s.devices}:
+            s.active_machine = None
+        self.device_list.update_rows(rows, s.active_machine)
+        suffix = "按距离" if self.w.origin else "按类型"
+        self.machine_count.setText(f"已放置  ·  {len(rows)} / {len(self.w.machines)} 处    {suffix}")
+        self.device_export.setEnabled(bool(rows))
+        self.open_device(s.active_machine, False)
+
+    def first_device(self):
+        if self.scene.devices:
+            self.open_device(self.scene.devices[0].key)
+
+    def open_device(self, key, move=True):
+        s = self.scene
+        m = self.w.machines.get(key)
+        s.active_machine = key if m else None
+        s.focus_tile = None
+        self.device_copy.setEnabled(bool(m and m.x is not None))
+        self.device_pin.setEnabled(bool(m and m.x is not None))
+        if m:
+            if self.device_list.key() != key:
+                for i, row_data in enumerate(self.device_list.lines.rows):
+                    if row_data[0] == key:
+                        self.device_list.setCurrentIndex(self.device_list.lines.index(i))
+                        break
+            self.device_desc.setText(m.name + "    " + m.coords + "\n" + m.state + "  ·  Base." + m.code)
+            if m.x is not None:
+                s.focus_tile = (m.x, m.y, m.z)
+            if move:
+                x, y = m.position
+                s.cx, s.cy = x + 0.5, y + 0.5
+                s.scale = max(14, s.scale)
+        else:
+            self.device_desc.setText(
+                "选择设备查看位置。点位标有“待核实”时，只识别到部分占地。"
+                if s.devices
+                else "当前范围未找到匹配设备。请检查关键词和存档覆盖范围。"
+            )
+        self.update_level()
+        self.host.canvas.update()
+
+    def copy_device(self):
+        m = self.w.machines.get(self.scene.active_machine)
+        if m and m.x is not None:
+            QApplication.clipboard().setText(f"{m.x}, {m.y}" + (f", {m.z}" if m.z is not None else ""))
+            self.host.toast("已复制 XYZ 坐标" if m.z is not None else "楼层未知，仅复制 XY")
+
+    def pin_device(self):
+        m = self.w.machines.get(self.scene.active_machine)
+        if m and m.x is not None:
+            self.edit_pin(m.x, m.y, suggestion=m.name + " · " + level_name(m.z))
+
+    def export_devices(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self.host, "导出筛选的设备", "已放置设备.csv", "CSV (*.csv)"
+        )
+        if path:
+            try:
+                export_machines(path, self.scene.devices, self.w.origin)
+                self.host.toast(f"已导出 {len(self.scene.devices)} 处设备")
+            except OSError as exc:
+                QMessageBox.warning(self.host, "导出失败", str(exc))
 
     def houses_page(self):
         layout = col(self.sections["house"])
@@ -411,7 +540,7 @@ class Planner:
             )
         )
         self.inside = QLineEdit()
-        self.inside.setPlaceholderText("在整栋内查物品、房间或容器")
+        self.inside.setPlaceholderText("搜索物品、房间、容器或地面散落")
         self.inside.setClearButtonEnabled(True)
         self.inside.textChanged.connect(self.house_items)
         head.addWidget(self.inside)
@@ -494,7 +623,7 @@ class Planner:
             (
                 "没有匹配的建筑。请检查关键词与本机地图。"
                 if not rows
-                else "按整栋统计，含全部评级和已标记容器。"
+                else "按整栋统计，含散落物、全部评级和已标记物资。"
             )
             if not self.clue_b.isChecked()
             else "橙色“幸”为高度疑似，“疑”为可能，绿色“幸”为手动确认。玩家基地也可能命中。"
@@ -536,11 +665,11 @@ class Planner:
         shorten(self.btitle, f"{b.title}  ·  {b.coords}", max(190, self.host.side.width() - 118))
         grade = GRADES[b.grade] if b.total else "无记录"
         self.bstats.setText(
-            f"最高 {grade}  ·  {len(b.places)} 个容器  ·  {b.total:,} 件  ·  S+ {b.premium} 件"
+            f"最高 {grade}  ·  {len(b.places)} 处物资  ·  {b.total:,} 件  ·  S+ {b.premium} 件"
             + ("  ·  部分覆盖" if b.partial else "")
         )
         self.bstats.setToolTip(
-            f"{len(b.counts)} 种物品，价值分 {b.points:,}。显示房间可归属的全部记录，含已标记物资。"
+            f"{len(b.counts)} 种物品，地面散落 {sum(p.ground for p in b.places)} 件，价值分 {b.points:,}。显示房间可归属的全部记录，含已标记物资。"
         )
         tag = label_for(b, self.page)
         title = tag + " · 幸存者屋" if status(b, self.page) > 0 else tag or "没有足够的幸存者屋线索"
@@ -548,7 +677,9 @@ class Planner:
         self.bproof.setToolTip(
             "住宅布局、房间数、独立木板位置、到访与探索标记共同判断。玩家加固房屋也可能符合条件。"
         )
-        self.review.setCurrentIndex(max(0, self.review.findData(self.page["reviews"].get(b.key, "auto"))))
+        self.review.setCurrentIndex(
+            max(0, self.review.findData(self.page["reviews"].get(b.key, "auto")))
+        )
         self.complete_b.setText("撤销整栋" if b.key in self.page["done"] else "整栋已搜")
 
     def house_items(self):
@@ -594,7 +725,7 @@ class Planner:
         h = self.inside_hits[i]
         p = h.at
         self.focus(p.x, p.y, p.z)
-        self.spot.setText(f"{p.coords}  ·  {p.room} / {p.kind}  ·  {level_name(p.z)}")
+        self.spot.setText(f"{p.coords}{p.entrance}  ·  {p.room} / {p.kind}  ·  {level_name(p.z)}")
         self.item_add.setEnabled(True)
 
     def add_inside(self):
@@ -648,7 +779,10 @@ class Planner:
         self.cart_count = txt("", "data")
         top.addLayout(
             row(
-                self.cart_count, 1, action("改数量", self.edit_quantity), action("移除", self.remove_want)
+                self.cart_count,
+                1,
+                action("改数量", self.edit_quantity),
+                action("移除", self.remove_want),
             )
         )
         pane.addLayout(top)
@@ -768,7 +902,7 @@ class Planner:
         if not self.journey:
             self.steps.update_rows([])
             self.summary.setText(
-                "点左侧勾选框或按空格切换。按全档可定位物资规划，跳过已搜刮的建筑与容器。"
+                "点左侧勾选框或按空格切换。按全档可定位物资规划，跳过已标记的建筑和物资。"
             )
             self.at_stop.setText("可在物品详情点“加入清单”，或在地标中选择途经点。")
             self.details_b.setEnabled(False)
@@ -850,7 +984,7 @@ class Planner:
             ]
         )
         self.at_stop.setText(
-            "选择站点可查看具体容器和应取数量。"
+            "选择站点可查看取物位置和应取数量。"
             if journey.stops
             else "当前没有可定位且未标记的匹配地点。"
         )
@@ -887,7 +1021,7 @@ class Planner:
             lines.append("自定途经地标")
         for h, n in allocations(t):
             lines.append(
-                f"  {self.w.items[h.rid].name} ×{n}  ·  {h.at.coords}  ·  {level_name(h.at.z)}  ·  {h.at.room} / {h.at.kind}"
+                f"  {self.w.items[h.rid].name} ×{n}  ·  {h.at.coords}{h.at.entrance}  ·  {level_name(h.at.z)}  ·  {h.at.room} / {h.at.kind}"
             )
         return "\n".join(lines)
 
@@ -902,7 +1036,7 @@ class Planner:
         lay = col(dlg, 16, 10)
         lay.addWidget(txt(f"{t.title}   ·   {t.x}, {t.y}", "title"))
         lay.addWidget(
-            txt("点击某行定位到容器。问号表示楼层未确定。" if not t.pin else "自定义途经点", "sub")
+            txt("点击某行定位到取物处。问号表示楼层未确定。" if not t.pin else "自定义途经点", "sub")
         )
         spots = list(allocations(t))
 
@@ -917,7 +1051,7 @@ class Planner:
                 (
                     k,
                     f"{self.w.items[h.rid].name} ×{n}",
-                    f"{h.at.coords} · {level_name(h.at.z)} · {h.at.room} / {h.at.kind}",
+                    f"{h.at.coords}{h.at.entrance} · {level_name(h.at.z)} · {h.at.room} / {h.at.kind}",
                     GRADES[self.w.items[h.rid].rank],
                     self.w.items[h.rid].rank,
                 )
@@ -1022,13 +1156,14 @@ class Planner:
         if p := self.selected_pin():
             self.edit_pin(p["x"], p["y"], p)
 
-    def edit_pin(self, x, y, pin=None):
+    def edit_pin(self, x, y, pin=None, suggestion=""):
         dlg = QDialog(self.host)
         dlg.setWindowTitle("编辑地标" if pin else "新建地标")
         dlg.setMinimumWidth(355)
         outer = col(dlg, 19, 11)
         title = QLineEdit()
         title.setMaxLength(50)
+        title.setText(suggestion)
         title.setPlaceholderText("例如  河边仓库")
         kinds = combo([(k, k) for k in ("目标", "基地", "车辆", "备注")])
         coords = []

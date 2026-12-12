@@ -4,13 +4,67 @@
 
 ## 简体中文
 
-在《僵尸毁灭工程》存档里搜索物资、定位到具体容器、筛选疑似幸存者屋，再按购物清单安排一次搜刮。适用于 **Project Zomboid B42.22.2**，界面为简体中文。只读本机文件，无需启动游戏或安装服务器模组。
+在《僵尸毁灭工程》存档里搜索物资和已放置设备，定位到容器或散落物，筛选疑似幸存者屋，再按购物清单安排一次搜刮。适用于 **Project Zomboid B42.22.2**，界面为简体中文。只读本机文件，无需启动游戏或安装服务器模组。
 
-**[下载 v0.3.0 Windows x64 便携包](https://github.com/suching8848/suqing-pz-loot-radar/releases/download/v0.3.0/SuQingLootRadar-v0.3.0-Windows-x64.zip)** · [发布说明与校验文件](https://github.com/suching8848/suqing-pz-loot-radar/releases/tag/v0.3.0)
+**v0.4.2 · Windows x64 · 单文件运行**  ·  [项目与发布记录](https://github.com/suching8848/suqing-pz-loot-radar/releases)
 
-解压后双击 `SuQingLootRadar-v0.3.0.exe`，把单人世界目录或自己有权读取的服务器备份拖入窗口。便携包已带运行环境。地图和物品图标取自本机游戏与模组，底图缺失时可在设置里指定含 `media` 的游戏目录。
+双击 `SuQingLootRadar-v0.4.2.exe`，把单人世界目录或自己有权读取的服务器备份拖入窗口。EXE 自带运行环境，无需安装 Python。地图和物品图标取自本机游戏与模组，底图缺失时可在设置里指定含 `media` 的游戏目录。
 
-本版通过了 25 项自动化测试，并完成实际存档的离线扫描。窗口交互和候选房屋的现场核对仍待玩家验证。反馈问题时请隐去角色名、坐标和本机路径，避免公开上传存档、数据库、全量导出或缓存。
+### v0.4.2 使用要点
+
+| 想做的事 | 操作 |
+| --- | --- |
+| 找发电机、熔炉、织布机 | 打开“设备”，选择类别或输入关键词。点列表跳到设备，点“定位设备”查看所有筛选结果。 |
+| 忽略地图顺序提醒 | 若提示“地图顺序来自本机同名预设”，核对后可点黄条右侧的“忽略”。底栏“扫描详情”里可恢复。 |
+| 查看数据缺项 | 看到顶部“数据不全”时，点“查看缺项与补齐方法”。可以直接打开完整存档目录。 |
+| 只找散落物 | 在“物资”页打开“筛选”，把“全部来源”改成“地面散落”。查普通物品时把评级改为“全部评级”。 |
+| 找地下的物资 | 将楼层改为“仅地下室”，也能单选具体的负数楼层。选中物品后查看定位卡上的入口线索。 |
+| 跟踪存档变化 | 勾选窗口底栏的“自动刷新”。开关保存在本机，默认关闭。要立即重读可按 F5。 |
+
+### 已放置的设备
+
+“设备”页列出已保存区块里的四种原版发电机、原始熔炉、熔炉、高炉、织布机和简易织布机。地图圆标分别用“电”“炉”“织”表示。按 Ctrl+F 输入名称、英文 ID、房间或坐标，按回车定位第一条。选好角色或自设参照点后，按水平距离排序。可复制坐标、设为地标，或点“导出列表”保存本次筛选的设备 CSV。
+
+设备与物资分别统计。要找装在容器或车辆里的发电机，请在“物资”页切换到“全部评级”。设备搜索不推测未保存区域的刷新点，也无法判断设备状态、能否搬走或是否可用。未覆盖模组新增的设备类型和其他工作台。
+
+多格设备按占地、朝向和楼层合并。只识别到部分格子时标为“待核实”，坐标指向实际读到的一格。楼层不能确定时只提供 XY，只有区块信息时用问号标记区块中心。不同设备若标记重合，可从左侧逐条定位。
+
+### 服务器存档的地图顺序
+
+服务器备份可能没有 `map_ver.bin`。当雷达从本机 `Zomboid/Server` 中的同名 `.ini` 读到 `Map=`，相应地图也都能加载时，顶部会注明地图顺序来自本机同名预设。点“查看详情”可核对实际加载的顺序。
+
+确认与服务器一致后，可点黄条右侧的**忽略**。这个选择只保存在本机，按世界标识、世界名和地图顺序匹配。刷新、重启或导入同一世界的新备份后仍然有效。要重新显示黄条，点底栏“扫描详情”中的“恢复地图顺序提醒”。
+
+地图顺序改变后会重新提醒。缺失车辆库、地图资源不全、区块损坏、地图顺序文件无法解析或自动刷新失败时，相应提示仍然可见，不能通过这个按钮隐藏。
+
+### 出现“数据不全”时
+
+优先选择完整的世界目录。直接选原位置的 `map` 时，工具也会在上一级查找配套文件。单独拷走的 `map` 至少需要同一世界的 `WorldDictionary.bin` 或 `WorldDictionaryReadable.lua`，否则导入会暂停并提示选择字典。只提供字典仍可能缺少下列数据。
+
+| 配套文件 | 未能读取时的影响 |
+| --- | --- |
+| `vehicles.db` | 无法完整列出车辆和车内物资。对比时跳过车内差额。 |
+| `players.db` | 缺少角色参照点。可用地图右键设置临时参照点。 |
+| `map_basements.bin` | 动态地下室房间和入口线索受限，区块内已识别的负数楼层仍可查。 |
+| `map_meta.bin` | 缺少探索状态，影响幸存者屋的判断。 |
+| `map_ver.bin` | 若也找不到可用的同名预设，地图顺序不确定，可能影响模组建筑和房间匹配。 |
+| `map_worldgen.bin` | 改用世界名和字典识别世界，可能影响个人标记或新旧档对比。 |
+
+缺失提示表示对应结果有局限。部分存档本身就不含某些文件。工具不能判断从未保存过的区域是否有设备，也无法在首次导入时发现所有被删去的区块。
+
+若出现提示，可改开退出游戏或停服后取得的完整快照。同一快照的配套文件须与 `map` 文件夹同级。目录补齐后按 F5，压缩包可重新打包并打开。自动刷新遇到新增缺项或可用区块减少时会保留上次结果并提示。新建世界和旧世界的文件不能混用。
+
+### 物资与刷新
+
+**地面和摆放物**　读取独立保存在格子里的物品，包含桌面等位置的摆放物。每个有效对象计一件，包只计外层。选择单件可以标记已搜，也能加入购物清单。地图容器、地面散落和车辆分开计数。物资 CSV 包含来源和可用的入口坐标，建筑 CSV 另列散落件数。
+
+**楼层和地下室**　按每格实际保存的高度、地面环境数据和楼层边界推算，支持跳层。Z 为 0 表示一楼，Z 为 -2 表示地下二层。只在地下房间与地面入口线索能唯一匹配时附上入口坐标，取物坐标仍在地下。入口是搜索线索，可通行性和实际楼梯位置需要进档确认。边界冲突时保留问号。旧版中定位不完整的容器在本版可能获得新坐标，原有单容器标记可能需要重设。
+
+**自动刷新**　每次后台检查结束约 15 秒后再查。目录按区块、字典和相关文件的修改时间与大小检查，压缩包按原路径、文件时间与大小检查，同时跟踪手动指定的字典。检测到变化时，约 3 秒后复查，读取后再核对。压缩包要刷新同一路径的文件，新文件名需手动打开。写入变化、数据库有待合并日志或新结果有坏区块时保留原结果。世界标识改变会暂停，按 F5 手动确认。对比期间暂停，按 F5 结束对比。后台刷新保留当前筛选、视野和清单并重算已有路线，选中项仍匹配时尽量恢复。
+
+大型存档首次使用本版会重建解析缓存。建议使用退出游戏或停服后取得的完整快照。自动检查依赖文件元数据，若文件内容变了但时间和大小均未变化，请点“强制重扫”。自动刷新仅更新当前存档的显示，不会下载程序更新。
+
+本版已通过 53 项自动化测试，并完成实际存档的离线扫描。窗口交互和游戏内位置仍待玩家验证。反馈问题时请隐去角色名、坐标和本机路径，避免公开上传存档、数据库、全量导出或缓存。
 
 ### 先选你要做的事
 
@@ -45,7 +99,7 @@
 2. 路线从当前参照点出发。无角色和自定参照时，从当前地图中心出发。地标可命名为基地、车辆、目标或备注。设为参照点用于指定起点，勾选途经用于指定中途要去的位置。
 3. 规划使用当前存档中可定位且未标记的记录，独立于物资页的评级、范围与文字筛选。尽量合并同一栋的目标物品，室外和车辆单独成站。仅定位到区块的物资不会用于凑数。查不到足量物品时会显示未安排件数。
 4. 规划会权衡路程和可满足的需求，再调整站点顺序。大范围搜索会优先保留附近和储量高的地点。每轮最多 60 站，建议把大清单分次规划。虚线是平面直线估算，不考虑河流、路网、门窗、楼层或安全状况，也不保证数学最短路线。
-5. 点击地图上的序号或清单中的站点，点“本站明细”定位每个容器。清单内的“导出”可保存带数量的路线文本。顶栏“导出 → 当前地图”可保存带图层的 PNG。清单、站点选择、标记或起点变更后可重新规划。F5 刷新当前世界时会重新计算已有路线。
+5. 点击地图上的序号或清单中的站点，点“本站明细”查看取物位置。清单内的“导出”可保存带数量的路线文本。顶栏“导出 → 当前地图”可保存带图层的 PNG。清单、站点选择、标记或起点变更后可重新规划。F5 刷新当前世界时会重新计算已有路线。
 6. 清单、地标、手动判断、搜刮记录按世界保存在本机。关闭应用后，重新打开存档可从保留的清单再次规划。重新开档、世界标识缺失、字典或地图资源变化可能导致原标记不再匹配。地标独立于游戏内地图。
 
 ### 界面与快捷键
@@ -54,27 +108,27 @@
 
 | 操作 | 用法 |
 |---|---|
-| 搜索 | Ctrl+F 聚焦搜索框。可用中文、英文、物品 ID、模组 ID、拼音首字母或连续拼音。输入 `cqbb` 可查“传奇背包”。拼音依赖当前中文显示名和本机翻译，多音字可能有偏差。|
+| 物资搜索 | Ctrl+F 聚焦搜索框。可用中文、英文、物品 ID、模组 ID、拼音首字母或连续拼音。输入 `cqbb` 可查“传奇背包”。拼音依赖当前中文显示名和本机翻译，多音字可能有偏差。|
 | 组合搜索 | `传奇 背包` 要求两个词同时命中。`传奇背包，发电机` 匹配任一组。按回车或选中结果收录常用词，搜索框右侧时钟可回看和清空历史。|
-| 展开位置 | “合并”打开时，同一物品显示总件数、容器数和最近距离。点击多条记录的物品按距离查看位置。关闭“合并”会逐条显示。Esc 返回或收起详情。|
+| 展开位置 | “合并”打开时，同一物品显示总件数、物资点数和最近距离。点击多条记录的物品按距离查看位置。关闭“合并”会逐条显示。Esc 返回或收起详情。|
 | 地图范围 | 开启“视野内”后，平移或缩放会重新筛选。右键地图可设临时参照点、查看 100 格内的结果或复制坐标。参照点只保留到本次查看结束。|
 | 楼层 | 在地图上方选择楼层，也可用右侧上下箭头或 Alt+↑、Alt+↓。同一平面格有多个匹配项时可打开同格清单，楼层以每条记录的 Z 值为准。|
 | 刷新 | 按 F5 重新读取当前来源，保留搜索、筛选、视野和参照点。选中项仍匹配时尽量恢复详情。结束旧档对比。|
 
 ### 首次使用
 
-1. 双击 `SuQingLootRadar-v0.3.0.exe`。也可以把一份存档直接拖到 EXE 图标上。主页列出最近打开、本机可发现的存档和桌面上的服务器面板备份。
+1. 双击 `SuQingLootRadar-v0.4.2.exe`。也可以把一份存档直接拖到 EXE 图标上。主页列出最近打开、本机可发现的存档和桌面上的服务器面板备份。
 2. 将世界文件夹、`map` 目录、`.tar.gz`、`.tgz`、`.tar` 或 `.zip` 拖到窗口。多世界包会让你选择一个世界。优先使用停服或退出游戏后保存的快照。
 3. 单独导入地图时，可将 `map` 和同一世界的 `WorldDictionary.bin` 或 `WorldDictionaryReadable.lua` 一起拖入。目录旁存在字典会自动读取。跨世界借用字典可能把物品全部识别错。
 4. 初始显示 S、SS、SSS。搜索、清空搜索框和切换关注都会保留评级。普通物品可先选“全部评级”。没有结果时可点“放宽筛选，保留搜索词”，这会同时显示已标记容器。点“重置”恢复默认筛选。
-5. 单击列表定位，双击放大。拖动平移，滚轮缩放。点地图上的名称或圆点查看详情。数字标记表示聚合的容器数，名称后面的加号表示其他匹配记录数。点击多处聚合点会放大。
+5. 单击列表定位，双击放大。拖动平移，滚轮缩放。点地图上的名称或圆点查看详情。数字标记表示聚合的物资点数，名称后面的加号表示其他匹配记录数。点击多处聚合点会放大。
 6. 点“参照”切换存活角色。蓝色箭头代表参照角色，距离按水平直线计算。选择“定位结果”可同时看到筛选结果与参照角色。右侧十字回到角色，四角按钮适应全部已保存区块。
 7. “图层”可显示车辆、地下室入口、封板线索和热力图。热力图按当前匹配物资的评级与记录密度计算。开启覆盖图层后，深色区域没有可用的区块数据。
 
 ### 关注、评级与导出
 
 - 在详情里关注某个物品 ID，或为它指定单独评级。右上角设置支持关键词规则，例如 `传奇 = SS`。规则从上到下取第一条命中，单品手动评级优先。评级是一套可调整的搜刮偏好。
-- “标已搜刮”只记录到本机。点底栏“撤销”或按 Ctrl+Z 可撤销最近一次标记变化。取消“隐藏已搜刮”后可在详情中撤销。标记按世界及容器保存。容器被搬动、同格容器顺序发生改变、字典变化或缺失世界标识时，旧标记可能需要重设。
+- “标已搜刮”只记录到本机。点底栏“撤销”或按 Ctrl+Z 可撤销最近一次标记变化。取消“隐藏已搜刮”后可在详情中撤销。标记按世界及容器或散落物保存。容器被搬动、同格容器顺序发生改变、字典变化或缺失世界标识时，旧标记可能需要重设。
 - “导出”保存当前结果 CSV 或当前视野 PNG。即使合并结果或展开某一组，CSV 仍导出全部符合当前筛选的记录。CSV 包含角色名、物品 ID、坐标、来源和字节偏移，请按需要决定分享范围。
 - “复制坐标”与“复制指令”只写入剪贴板。Z=0 是一楼，Z=1 是二楼，负数是地下。楼层不明时禁用传送指令。推算坐标可能是不可站立的家具或车辆所在格，传送前请先判断周边环境。
 
@@ -83,14 +137,14 @@
 先打开新档，在顶栏“对比”菜单选择“对比旧存档压缩包”或“对比旧存档文件夹”。两份世界标识须一致。优先以存档世界生成数据识别，缺少时采用世界名与字典的组合。请自行确认是同一次开档的不同快照。
 
 - 窗口分别报告同范围物品增减、新覆盖区块和这次没有数据的区块。可导出差额 CSV。勾选“仅看增加和新覆盖”会显示相关位置当前的匹配物资，数量是现有件数。
-- 一般按物品 ID 和容器比较。遇到楼层不确定时，该区块的对应物品改为按区块汇总。车辆库缺失时跳过车内对比。容器移动、刷新、模组变化都可能造成差异，无法由此推断谁拿走了某件物品。
+- 一般按物品 ID 和容器或散落物标识比较。遇到楼层不确定时，该区块的对应物品改为按区块汇总。车辆库缺失时跳过车内对比。容器移动、刷新、模组变化都可能造成差异，无法由此推断谁拿走了某件物品。
 - 刷新或打开别的存档后结束当次对比。对比旧档时会在内存中同时保留两份数据，大型世界请预留内存。
 
 ### 范围和兼容性
 
 - 支持 B42 常规区块格式 249、250、251。实际大档验证覆盖 249 和 251。区块完整性按文件长度和 CRC 检查。其余版本、调试格式或损坏区块会提示。仅有客户端空缓存、地图素材或缩略图时无法得出物品清单。
-- 从世界字典和具名容器结构识别物品。从区块内的高度位掩码、格子顺序及楼层边界推算位置。它并未完整反序列化游戏的每一种对象，可能漏检或误判。问号表示位置存在歧义，只有区块信息时标在 8×8 范围中点。
-- 车辆使用数据库里的车辆保存位置，车内物资与地图容器分别统计。未覆盖散落物、尸体、角色背包及包内的嵌套物资。存档里没有生成的物品无法预测。封板仅是线索，无法证明属于幸存者屋。
+- 从世界字典、具名容器和独立摆放物结构识别物品。从区块内的高度位掩码、格子顺序及楼层边界推算位置。它并未完整反序列化游戏的每一种对象，可能漏检或误判。问号表示位置存在歧义，只有区块信息时标在 8×8 范围中点。
+- 车辆使用数据库里的车辆保存位置，车内物资与地图容器、散落物分别统计。未覆盖尸体、角色背包及包内的嵌套物资。存档里没有生成的物品无法预测。封板仅是线索，无法证明属于幸存者屋。
 - 优先读取存档地图顺序，缺失时参考本机同名联机预设。底图用本机游戏和工坊的 worldmap XML、lotheader 与存档地下室数据绘制，仅加载已保存区块周边。模组地图重叠、用户建造及资源版本差异可能造成偏差。缺少资源时可在设置中指定含 media 的游戏目录，刷新后生效。
 - 物品图标按需读取本机游戏和相关模组资源，后台加载期间先显示等级，找不到时使用通用分类图标。一个 ID 有多种贴图时取代表图，实际颜色以游戏内为准。工具不附带游戏贴图。
 - 名称来自本机中英文翻译及少量常用别名。翻译缺失时保留英文或物品 ID。定位以源文件为依据，名称与房间可用实际游戏核实。
@@ -108,22 +162,35 @@ python -m venv .venv
 .\.venv\Scripts\python.exe build.py
 ```
 
-离线校验命令为 `SuQingLootRadar-v0.3.0.exe --check "存档路径" "尚不存在的输出目录"`。成功时输出 summary.txt、ok.json、map.png、loot.csv、buildings.csv、survivors.csv 和私有校验缓存。此入口运行离线数据与组件测试。实际窗口交互和游戏内位置由使用者验收。
+离线校验命令为 `SuQingLootRadar-v0.4.2.exe --check "存档路径" "尚不存在的输出目录"`。成功时输出 summary.txt、ok.json、map.png、loot.csv、machines.csv、buildings.csv、survivors.csv 和私有校验缓存。有设备时还会输出 machines.png。此入口运行离线数据与组件测试。实际窗口交互和游戏内位置由使用者验收。
 
 ## English
 
-**[Download v0.3.0 for Windows x64](https://github.com/suching8848/suqing-pz-loot-radar/releases/download/v0.3.0/SuQingLootRadar-v0.3.0-Windows-x64.zip)** · [Release notes and checksums](https://github.com/suching8848/suqing-pz-loot-radar/releases/tag/v0.3.0)
+**SuQing PZ Loot Radar v0.4.2** is a local Windows x64 reader for Project Zomboid B42.22.2. Run `SuQingLootRadar-v0.4.2.exe` directly. Python and the GUI runtime are bundled. Drop a world directory, a map directory, ZIP, TAR, TGZ or TAR.GZ archive. Standalone maps require the matching world dictionary. No game process, server mod or online service is required. [Release history](https://github.com/suching8848/suqing-pz-loot-radar/releases)
 
-**SuQing PZ Loot Radar v0.3.0** is a local Windows x64 reader for Project Zomboid B42.22.2. Open the portable EXE and drop a world directory, a map directory, ZIP, TAR, TGZ or TAR.GZ archive. Standalone maps require the matching world dictionary. No game process, server mod or online service is required.
+### New in v0.4.2
+
+- A server snapshot without `map_ver.bin` can use the map order in the local preset with the same name. Once all listed maps load, review the order with 查看详情. Press 忽略 to hide this notice for the same world and map order on this computer. Restore it from 扫描详情 → 恢复地图顺序提醒. Missing data, damaged files and failed refreshes still trigger warnings.
+
+### Equipment and data coverage
+
+- Open 设备 to locate placed vanilla generators, furnaces and looms. Filter by family, name, entity ID, room or coordinates. Press Enter for the first result. The list supports copy, pins and filtered CSV export. The map uses 电, 炉 and 织. Partially identified footprints carry a warning. Missing floors stay unknown. For portable generators in containers, use 物资 and select all grades. Equipment is excluded from loot totals. Unseen territory, other workstations, mod-specific machines and device condition are outside this feature.
+- Prefer a complete world snapshot. Selecting the original `map` directory also checks its parent. A detached `map` requires a dictionary from the same world. A 数据不全 banner explains missing vehicle inventories, player positions, basement entrances, exploration records, map order or world identity. Open 查看缺项与补齐方法 for details and recovery. A missing database cannot establish zero results. Restore matching files from the same snapshot and press F5. Automatic refresh keeps the previous result when new gaps appear.
+
+### Other features
+
+- In the loot tab choose 筛选 → 地面散落 to see loose and placed items, including objects on tables. Choose 全部评级 for all grades. Each saved world object counts once. Room totals, trips, comparison and exports include these items.
+- The reader now handles more roof sprites, erosion data, skipped floors and basement boundaries. Select 仅地下室 or an individual floor. A uniquely matched surface entrance is shown separately from the item's coordinates. Confirm access in the game. Unknown floors remain marked with a question mark. Improved coordinates may change the identity of older location marks.
+- Enable 自动刷新 in the footer to watch the current location. This preference is off by default. The background check uses file names, sizes and modification times about every 15 seconds. A change triggers a second check after 3 seconds and another check after scanning. Backups must be replaced at the same path. Pending writes, database journals or bad chunks keep the last result visible. A different world identity or snapshot comparison pauses automatic refresh. Press F5 to reload manually. Use 强制重扫 for changes with identical timestamps and sizes. An automatic refresh preserves filters and viewport and recalculates planned trips.
 
 The Chinese interface provides an offline vector map, Chinese/English/ID search, graded filters, player-relative distances, vehicle contents, saved basement and barricade clues, a heat map, local favorites and loot marks. Use the Compare button to compare an older snapshot of the same world. Search by pinyin initials, combine words with spaces, or separate alternatives with commas. Filters remain active while searching. Toggle grouping for individual records, or click a group for its nearest locations. Ctrl+B toggles the sidebar. F5 restores the map and selection where possible. Ctrl+Z undoes the latest loot mark. The app uses local game art when available, with generic symbols as a fallback. CSV and PNG exports reflect the active filters and map view. Local preferences and caches are in `%LOCALAPPDATA%\SuQingLootRadar`.
 
 **Building and trip planning.** Select a room or the Buildings tab to browse all assigned containers, rank a building by its best grade and weighted quantities, or mark the building searched. Orange and brown badges flag possible survivor houses using residential room layout, distinct ground-floor barricades and saved exploration flags. Green indicates manual confirmation. Other events and player-built bases can look similar. Missing evidence can hide actual sites. Confirm or dismiss a candidate from its details. Separate CSV exports cover all buildings and the candidate list.
 
-Add item quantities to the shopping list and choose any personal waypoints. The planner combines pickups in one building, skips marked locations and reports unmet quantities. It uses estimated straight-line distances from the selected reference or map center, with up to 60 stops per trip. It does not check roads, obstacles or access. Review pickup details for each container and export the itinerary as text. Pins, reviews and lists are saved locally per world.
+Add item quantities to the shopping list and choose any personal waypoints. The planner combines pickups in one building, skips marked locations and reports unmet quantities. It uses estimated straight-line distances from the selected reference or map center, with up to 60 stops per trip. It does not check roads, obstacles or access. Review pickup details for each pickup and export the itinerary as text. Pins, reviews and lists are saved locally per world.
 
-The parser targets ordinary chunk formats 249–251. Formats 249 and 251 were checked on actual saves. Only identifiable saved containers are counted. The reader estimates tile and floor boundaries and may miss or misplace records. Question marks indicate uncertain positions. Vehicle coordinates refer to the vehicle. Loose items, nested bags, player and corpse inventories are outside this release. Missing coverage is reported separately from quantity decreases. The map uses local game and Workshop resources, which may differ from the server.
+The parser targets ordinary chunk formats 249–251. Formats 249 and 251 were checked on actual saves. Identifiable containers and world items are counted. The reader estimates tile and floor boundaries and may miss or misplace records. Question marks indicate uncertain positions. Vehicle coordinates refer to the vehicle. Contents of nested bags, player inventories and corpse inventories are outside this release. Missing coverage is reported separately from quantity decreases. The map uses local game and Workshop resources, which may differ from the server.
 
-All 25 automated tests passed and the packaged reader completed an offline scan of a real save. Desktop interactions and survivor house predictions still need in-game or hands-on confirmation. Only open backups you have permission to read. Remove names, coordinates and local paths from issue reports. Keep raw saves, databases, caches and full exports private.
+All 53 automated tests passed and the packaged reader completed an offline scan of a real save. Desktop interactions and survivor house predictions still need in-game or hands-on confirmation. Only open backups you have permission to read. Remove names, coordinates and local paths from issue reports. Keep raw saves, databases, caches and full exports private.
 
 Build with Python 3.13 and the commands above. `--check INPUT NEW_DIRECTORY` runs a headless scan, exports a map and report, and creates a private test cache. The package does not include game assets or saves. See [third-party components and source links](THIRD_PARTY_NOTICES.md).

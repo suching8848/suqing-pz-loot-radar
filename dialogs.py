@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from atlas import game_root
 from catalog import GRADES
+from coverage_info import guidance, can_ignore_preset, preset_ignored, preset_notes
 from look import btn, col, row, txt
 from radar import data_home
 from version import VERSION
@@ -116,6 +117,8 @@ def report(w):
     s = w.stats
     rows = [
         w.name,
+        *guidance(w.gaps),
+        *preset_notes(w),
         "适配 B42.22.2   /   存档区块格式  "
         + "、".join(f"{v} × {n:,}" for v, n in sorted(w.versions.items())),
         f"共解析 {len(w.chunks):,} 个区块，复用 {w.cached:,} 个，跳过 {sum(w.skipped.values()):,} 个。用时 {w.elapsed:.1f} 秒。",
@@ -123,9 +126,21 @@ def report(w):
         "",
         f"地图容器  ·  {s['boxes']:,} 个，其中 {s['full']:,} 个非空，{s['stacks']:,} 条物品记录",
         f"已推算 XYZ 的非空容器 {s['tile']:,} 个，仅 XY {s['xy']:,} 个，仅区块 {s['chunk']:,} 个。",
-        f"车辆  ·  {len(w.cars):,} 辆，{s['vehicle_full']:,} 个非空容器，{s['vehicle_stacks']:,} 条记录",
-        f"总件数  ·  {s['quantity']:,}    角色  ·  {len(w.players)} 名",
-        f"已覆盖的地下室入口线索 {len(w.atlas.entries)} 处，定位到封板 {len(w.barricades)} 处。",
+        f"地面散落  ·  {s['ground']:,} 件，已推算 XYZ {s['ground_tile']:,} 件，仅 XY {s['ground_xy']:,} 件，仅区块 {s['ground_chunk']:,} 件。",
+        f"已放置设备  ·  {len(w.machines):,} 个点位，{sum(m.z is not None for m in w.machines.values()):,} 个已推算 XYZ。设备单列，不计入物资件数。",
+        f"地下物资  ·  {s['below']:,} 处，"
+        + (
+            "入口数据未读取。"
+            if "map_basements.bin" in w.gaps
+            else f"其中 {s['entrances']:,} 处有唯一匹配的入口线索。"
+        ),
+        f"车辆  ·  {len(w.cars):,} 辆，{s['vehicle_full']:,} 个非空容器，{s['vehicle_stacks']:,} 条记录"
+        if w.has_vehicles
+        else "车辆位置与车内物资未读取。",
+        f"已读取物资  ·  {s['quantity']:,} 件    角色  ·  "
+        + ("位置未读取" if "players.db" in w.gaps else f"{len(w.players)} 名"),
+        ("" if "map_basements.bin" in w.gaps else f"已覆盖的地下室入口线索 {len(w.atlas.entries)} 处，")
+        + f"定位到封板 {len(w.barricades)} 处。",
         "",
         f"建筑汇总  ·  {len(w.atlas.town.houses):,} 栋，{sum(bool(b.places) for b in w.atlas.town.houses.values()):,} 栋有物资。",
         f"自动幸存者屋候选  ·  高度疑似 {sum(b.signal == 2 for b in w.atlas.town.clues)} 栋，可能 {sum(b.signal == 1 for b in w.atlas.town.clues)} 栋。此处不含手动修改。",
@@ -139,9 +154,10 @@ def report(w):
         *[f"· {v}" for v in w.warnings],
         "· 深色区域表示缺少已解析区块，无法判断那里有什么物品。地图资源只在存档覆盖区域周边加载。",
         "· 地图按容器结构与楼层位掩码推算位置。车辆使用车辆中心格。楼层 Z=0 为一楼，负数是地下室。问号表示位置不完整。",
-        "· 只统计已保存且能通过结构检查的具名容器。暂不统计地面散落物、角色、尸体和包内嵌套物品。封板可能由玩家放置。",
+        "· 地面散落含桌面摆放的独立物品。未展开角色、尸体或包内物资。封板可能由玩家放置。",
         "· 翻译与房间来自本机资源，可能跟服务器版本不同。模组 ID 取自存档字典。等级可在设置和物品详情中调整。",
         "· 点击色点或标签查看物资，点击数量放大，滚轮缩放，左键拖动，右键设参照点。",
+        "· 勾选底栏的自动刷新后，后台只检查当前来源。写入中、对比中或校验失败时保留原结果。",
         "· Ctrl+F 搜索，空格组合关键词，逗号查多种物品。回车保存搜索词。Ctrl+B 收起侧栏，Esc 返回，Ctrl+Z 撤销标记，F5 刷新。",
     ]
     return "\n".join(rows)
@@ -155,9 +171,25 @@ def show_report(parent):
     box.addWidget(txt("本次扫描", "title"))
     msg = QPlainTextEdit()
     msg.setReadOnly(True)
-    msg.setPlainText(report(parent.w))
+    pending = parent.pending_gaps
+    prefix = (
+        "\n".join(["自动刷新未完成", *guidance(pending), "", "上次读取的结果", ""]) if pending else ""
+    )
+    msg.setPlainText(prefix + report(parent.w))
     box.addWidget(msg, 1)
     close = btn("关闭", "", "", "teal")
     close.clicked.connect(d.accept)
-    box.addLayout(row(1, close))
-    d.exec()
+    choose = btn("打开完整存档目录", "folder")
+    choose.setVisible(bool(parent.w.gaps or pending))
+    choose.clicked.connect(lambda: d.done(2))
+    world = parent.w
+    ignored = preset_ignored(world, parent.prefs)
+    toggle = btn("恢复地图顺序提醒" if ignored else "忽略地图顺序提醒")
+    toggle.setVisible(can_ignore_preset(world, pending))
+    toggle.clicked.connect(lambda: d.done(3))
+    box.addLayout(row(choose, toggle, 1, close))
+    result = d.exec()
+    if result == 2:
+        parent.choose_dir()
+    elif result == 3 and parent.w is world:
+        parent.set_map_notice_ignored(not ignored)

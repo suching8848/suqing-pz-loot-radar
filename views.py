@@ -103,7 +103,7 @@ class Model(QAbstractListModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             group = self.groups[h.rid]
             detail = (
-                f"共 {group[0]} 件，分布在 {group[2]} 个容器。点击查看位置。"
+                f"共 {group[0]} 件，分布在 {group[2]} 处。点击查看位置。"
                 if self.grouped
                 else f"{b.room} · {b.kind} · {b.coords}\n{b.status}"
             )
@@ -243,7 +243,7 @@ class Canvas(QWidget):
             self.leglayout.addWidget(lbl)
         self.legend.adjustSize()
         self.legend.setToolTip(
-            "标记按当前筛选结果的最高评级着色，数字是聚合的容器数。蓝色箭头为参照角色。"
+            "标记按当前筛选结果的最高评级着色，数字是聚合的物资点数。蓝色箭头为参照角色。"
         )
         self.north = txt("▲  北")
         self.north.setParent(self)
@@ -350,7 +350,14 @@ class Canvas(QWidget):
             return
         if not s.hits:
             panel(p, 14, 14, min(self.width() - 100, 226), 34)
-            label(p, 115, 30, "没有匹配物资，试试重置筛选", 12, INK)
+            label(
+                p,
+                115,
+                30,
+                "数据不全，请查看上方提示" if s.world.gaps else "没有匹配物资，试试重置筛选",
+                12,
+                INK,
+            )
         elif not s.targets and self.width() > 345:
             panel(p, 14, 14, 240, 35)
             label(p, 134, 31, "标记在视野外，可点「定位结果」", 12, INK)
@@ -434,7 +441,7 @@ class Canvas(QWidget):
         elif places:
             data = [s.hits[n] for b in places[:8] for n in s.marker_rows[b][:5]]
             tip = (
-                "  ·  ".join((str(len(places)) + " 个容器", "点击放大"))
+                "  ·  ".join((str(len(places)) + " 处物资", "点击放大"))
                 if any((b.u, b.v) != (places[0].u, places[0].v) for b in places)
                 else f"{places[0].room} · {places[0].kind}   {places[0].coords}"
             )

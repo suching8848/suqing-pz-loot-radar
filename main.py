@@ -40,6 +40,8 @@ def check(path, out):
         from desktop import Scanner, Window
         from dialogs import report
         from radar import Query, export_csv
+        from machines import filtered, export_machines
+        from collections import Counter
 
         wdw = Window(out / "private", offline=True)
         job = Scanner(path, wdw.prefs, None, None, False, out / "private")
@@ -57,7 +59,9 @@ def check(path, out):
         hits = wdw.model.rows
         ranked_ids = {h.rid for h in hits}
         icons = LocalArt()
-        icons.prepare(game_root(wdw.prefs.get("game")), [w.items[r] for r in ranked_ids], lambda *a: None)
+        icons.prepare(
+            game_root(wdw.prefs.get("game")), [w.items[r] for r in ranked_ids], lambda *a: None
+        )
         for rid in ranked_ids:
             icons.item(w.items[rid])
         if hits:
@@ -75,6 +79,14 @@ def check(path, out):
         if not scene.image(1520, 1000).save(str(out / "map.png")):
             raise RuntimeError("PNG 写入失败")
         export_csv(out / "loot.csv", w, hits)
+        devices = filtered(w)
+        export_machines(out / "machines.csv", devices, w.origin)
+        if devices:
+            scene.mode = "machine"
+            scene.devices = devices
+            scene.fit_points([m.position for m in devices])
+            if not scene.image(1520, 1000).save(str(out / "machines.png")):
+                raise RuntimeError("设备图写入失败")
         (out / "summary.txt").write_text(report(w), "utf-8-sig")
         info = dict(
             version=VERSION,
@@ -83,6 +95,13 @@ def check(path, out):
             formats=w.versions,
             stats=w.stats,
             skipped=w.skipped,
+            gaps=w.gaps,
+            preset_map_count=len(w.preset_order),
+            machines=len(devices),
+            machine_types=Counter(m.family for m in devices),
+            partial_machines=sum(len(m.parts) != m.expected for m in devices),
+            machine_xyz=sum(m.z is not None for m in devices),
+            reused=w.cached,
             map_cells=len(w.atlas.geo),
             players=len(w.players),
             vehicles=len(w.cars),

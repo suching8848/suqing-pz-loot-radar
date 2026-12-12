@@ -165,6 +165,7 @@ class Town:
         self.houses = {}
         self.grid = defaultdict(list)
         self.clues = []
+        self.cellars = defaultdict(list)
 
     def find(self, x, y, z=None):
         if x is None or y is None:
@@ -215,23 +216,41 @@ class Town:
         self.add_rects(b, rects)
 
     def basements(self, entries, groups):
-        # Dynamic rooms can be linked only via an unambiguous nearby entrance.
+        # An entrance marker is adjacent to a basement and may lie outside
+        # both its rooms and its house. Require a unique spatial association.
+        nearby = defaultdict(list)
+        for e in entries:
+            nearby[e[0] // 32, e[1] // 32].append(e)
         for rows in groups:
-            if not rows:
-                continue
+            underground = [r for r in rows if r[4] < 0]
             match = set()
-            for x, y, _ in entries:
-                if any(
-                    u - 2 <= x < u + w + 2 and v - 2 <= y < v + h + 2
-                    for u, v, w, h, z, _ in rows
-                    if z == -1
-                ):
-                    if b := self.find(x, y, 0):
-                        match.add(b)
-            if len(match) == 1:
-                b = next(iter(match))
-                b.rects.extend(rows)
-                self.add_rects(b, rows)
+            for u, v, w, h, z, _ in underground:
+                if z != -1:
+                    continue
+                for cell in rect_cells((u - 2, v - 2, w + 4, h + 4), 32):
+                    for e in nearby.get(cell, ()):
+                        x, y, _ = e
+                        if u - 2 <= x < u + w + 2 and v - 2 <= y < v + h + 2:
+                            match.add(e)
+            if len(match) != 1:
+                continue
+            entry = next(iter(match))
+            for r in underground:
+                for cell in rect_cells(r, 32):
+                    self.cellars[cell].append((entry, r))
+            if b := self.find(*entry[:2], 0):
+                b.rects.extend(underground)
+                self.add_rects(b, underground)
+
+    def entrance(self, x, y, z):
+        if x is None or y is None or z is None or z >= 0:
+            return None
+        matches = {
+            entry
+            for entry, (u, v, w, h, lev, _) in self.cellars.get((x // 32, y // 32), ())
+            if lev == z and u <= x < u + w and v <= y < v + h
+        }
+        return next(iter(matches)) if len(matches) == 1 else None
 
     def board(self, x, y, z, kind):
         if z != 0 or x is None:

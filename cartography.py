@@ -60,7 +60,9 @@ def panel(p, x, y, w, h, bg="#faffffff", outline="#cad5d4", r=8):
 def diamond(p, x, y, c):
     p.setPen(pen("white", 1.6))
     p.setBrush(QColor(c))
-    p.drawPolygon(QPolygonF([QPointF(x, y - 8), QPointF(x + 8, y), QPointF(x, y + 8), QPointF(x - 8, y)]))
+    p.drawPolygon(
+        QPolygonF([QPointF(x, y - 8), QPointF(x + 8, y), QPointF(x, y + 8), QPointF(x - 8, y)])
+    )
 
 
 def player(p, x, y, active):
@@ -118,6 +120,8 @@ class Scene:
         self.page = None
         self.journey = None
         self.shelters = []
+        self.devices = []
+        self.active_machine = None
         self.badges = []
         self.active_stop = -1
         self.cx = self.cy = 0.0
@@ -180,10 +184,16 @@ class Scene:
             self.scale = 2.5
 
     def pixel(self, x, y):
-        return ((x - self.cx) * self.scale + self.width / 2, (y - self.cy) * self.scale + self.height / 2)
+        return (
+            (x - self.cx) * self.scale + self.width / 2,
+            (y - self.cy) * self.scale + self.height / 2,
+        )
 
     def tile(self, x, y):
-        return (self.cx + (x - self.width / 2) / self.scale, self.cy + (y - self.height / 2) / self.scale)
+        return (
+            self.cx + (x - self.width / 2) / self.scale,
+            self.cy + (y - self.height / 2) / self.scale,
+        )
 
     def zoom(self, k, x=None, y=None):
         if x is None:
@@ -265,9 +275,11 @@ class Scene:
                         p.setPen(pen(c, max(1.2, s * 3)))
                         p.setBrush(Qt.BrushStyle.NoBrush)
                     else:
-                        outline = {"building": "#848e90", "highway": "#cabfa7", "railway": "#8e9089"}.get(
-                            k
-                        )
+                        outline = {
+                            "building": "#848e90",
+                            "highway": "#cabfa7",
+                            "railway": "#8e9089",
+                        }.get(k)
                         p.setPen(pen(outline, 1.0) if outline and s > 1.3 else Qt.PenStyle.NoPen)
                         p.setBrush(QColor(c))
                     p.drawPath(path)
@@ -339,7 +351,7 @@ class Scene:
         if self.mode != "loot":
             return self.focus_tile[2] if self.focus_tile and self.focus_tile[2] is not None else 0
         z = self.floor if isinstance(self.floor, int) else (-1 if self.floor == "underground" else 0)
-        if self.floor == "all" and self.selected and self.selected.at.z is not None:
+        if self.floor in ("all", "underground") and self.selected and self.selected.at.z is not None:
             z = self.selected.at.z
         return z
 
@@ -493,7 +505,30 @@ class Scene:
                     "#0b655c" if self.active_stop != i else "#b45521",
                     14,
                 )
-        if self.focus_tile:
+        if self.mode == "machine":
+            styles = {
+                "发电机": ("电", "#2b659e"),
+                "熔炉": ("炉", "#b35021"),
+                "织布机": ("织", "#7960ad"),
+            }
+            for m in sorted(self.devices, key=lambda d: d.key == self.active_machine):
+                active = m.key == self.active_machine
+                u, v = m.position
+                x, y = self.pixel(u + 0.5, v + 0.5)
+                symbol, c = styles[m.family]
+                if active:
+                    disk(p, x, y, 19, "#21247d63", "#0b655c", 2.5)
+                badge(
+                    x,
+                    y,
+                    symbol if m.x is not None else "?",
+                    "machine",
+                    m.key,
+                    m.tooltip,
+                    c,
+                    14 if active else 11,
+                )
+        elif self.focus_tile:
             x, y = self.pixel(self.focus_tile[0] + 0.5, self.focus_tile[1] + 0.5)
             disk(p, x, y, 15, "#21247d63", "#0b655c", 2.5)
             disk(p, x, y, 5, "#0c6d62", "#ffffff", 1.5)
@@ -513,9 +548,12 @@ class Scene:
         def shown(z):
             return self.floor == "all" or self.floor == z or (self.floor == "underground" and z < 0)
 
-        if self.options["basement"] and (shown(0) or shown(-1)):
+        if self.options["basement"] and (shown(0) or shown(-1) or self.floor_z() < 0):
             for x, y, title in self.world.atlas.entries:
                 point(x, y, f"地下室入口线索 · {x}, {y}\n{title}", "#267981")
+        elif self.selected and self.selected.at.entry and self.mode == "loot":
+            x, y, title = self.selected.at.entry
+            point(x, y, f"所选物资的入口线索 · {x}, {y}\n{title}", "#267981")
         if self.options["cars"]:
             for vid, x, y, z, name in self.world.cars:
                 if shown(z):
@@ -723,6 +761,7 @@ class Scene:
                         "plan": "搜刮路线   /   直线估算",
                         "house": "建筑物资与幸存者屋候选",
                         "pins": "个人地标",
+                        "machine": f"已放置设备  {len(self.devices)} 处   /   电 · 炉 · 织",
                     }[self.mode]
                 ),
             )
@@ -749,7 +788,7 @@ class Scene:
                     p.setPen(QColor(INK))
                     p.setFont(font(12))
                     p.drawText(x + 17, 135, title)
-            if self.mode in ("plan", "pins"):
+            if self.mode in ("plan", "pins", "machine"):
                 return
             panel(p, w - 379, h - 47, 365, 36)
             for j in range(6):
@@ -757,7 +796,15 @@ class Scene:
                 label(p, w - 336 + 57 * j, h - 29, GRADES[5 - j], 11, INK, True)
 
     def image(self, width, height, export=True):
-        before = self.width, self.height, self.scale, self.targets, self.labels, self.special, self.badges
+        before = (
+            self.width,
+            self.height,
+            self.scale,
+            self.targets,
+            self.labels,
+            self.special,
+            self.badges,
+        )
         self.scale *= min(width / self.width, height / self.height)
         self.resize(width, height)
         img = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)

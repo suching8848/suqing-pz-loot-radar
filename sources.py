@@ -13,7 +13,7 @@ import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 MB = 1 << 20
@@ -114,6 +114,9 @@ class Source:
     spool: object = None
     root: str = ""
     stamps: dict | None = None
+    revision: Revision | None = None
+    gaps: dict = field(default_factory=dict)
+    preset_order: tuple[str, ...] = ()
 
     def chunks(self, skip=None):
         if self.spool is not None:
@@ -137,48 +140,87 @@ class Source:
                     yield from zip((v[0] for v in batch), pool.map(readone, (v[1] for v in batch)))
 
 
-def directory(path, progress):
-    base = path if (path / "map").is_dir() else path.parent if path.name.lower() == "map" else path
-    folder = path / "map" if (path / "map").is_dir() else path
-    files = {}
-    stamps = {}
-    if not folder.is_dir():
-        raise InvalidSave("找不到该存档目录。")
-    for idx, d in enumerate(os.scandir(folder)):
-        if (
-            not NATIVE.fullmatch(d.name)
-            or not d.is_dir(follow_symlinks=False)
-            or os.path.isjunction(d.path)
-        ):
-            continue
-        if idx % 32 == 0:
-            progress(2, f"正在索引地图 · {len(files):,} 个区块")
-        for f in os.scandir(d.path):
-            if (
-                f.name.lower().endswith(".bin")
-                and NATIVE.fullmatch(f.name[:-4])
-                and f.is_file(follow_symlinks=False)
-            ):
-                xy = int(d.name), int(f.name[:-4])
-                if xy in files:
-                    raise InvalidSave("发现两个同坐标区块。")
-                files[xy] = Path(f.path)
-                st = f.stat(follow_symlinks=False)
-                stamps[xy] = f"{st.st_mtime_ns}/{st.st_size}"
-    if not files:
-        raise InvalidSave("没有找到地图区块。请选择包含 map 的世界文件夹、map 目录或存档压缩包。")
+@dataclass(frozen=True, slots=True)
+class Revision:
+    digest: bytes
+    busy: bool = False
+
+
+def source_index(path, progress, collect=False, dictionary=None):
+    """Same metadata for a normal read and a background poll. Never read chunk
+    contents on a poll. Directory iteration order must not trigger refreshes."""
+    path = Path(path)
+    files, stamps = {}, {}
     aux = {}
-    for p in base.iterdir():
-        name = p.name.lower()
-        if name not in AUX or not p.is_file() or p.is_symlink():
-            continue
-        if "journal" in name or name.endswith("-wal"):
-            aux[name] = bool(p.stat().st_size)
-        elif p.stat().st_size <= cap(name):
-            aux[name] = limited(p, cap(name))
-        else:
-            aux[name] = None
-    return Source(base.name, aux, files, stamps=stamps)
+    parts = []
+    busy = False
+    base = path
+    if dictionary:
+        info = Path(dictionary).stat()
+        parts.append(("dictionary", info.st_mtime_ns, info.st_size))
+    if not path.is_dir():
+        info = path.stat()
+        parts.append(("archive", info.st_mtime_ns, info.st_size))
+        busy = not info.st_size
+    else:
+        folder = path / "map" if (path / "map").is_dir() else path
+        base = folder.parent if folder.name.lower() == "map" else folder
+        total = 0
+        with os.scandir(folder) as columns:
+            for idx, d in enumerate(columns):
+                if (
+                    not NATIVE.fullmatch(d.name)
+                    or not d.is_dir(follow_symlinks=False)
+                    or os.path.isjunction(d.path)
+                ):
+                    continue
+                if idx % 32 == 0:
+                    progress(2, f"正在索引地图 · {total:,} 个区块")
+                x = int(d.name)
+                entries = []
+                with os.scandir(d.path) as rows:
+                    for f in rows:
+                        if (
+                            not f.name.lower().endswith(".bin")
+                            or not NATIVE.fullmatch(f.name[:-4])
+                            or not f.is_file(follow_symlinks=False)
+                        ):
+                            continue
+                        st = f.stat(follow_symlinks=False)
+                        entries.append((f.name, st.st_mtime_ns, st.st_size))
+                        total += 1
+                        if collect:
+                            xy = x, int(f.name[:-4])
+                            if xy in files:
+                                raise InvalidSave("发现两个同坐标区块。")
+                            files[xy] = Path(f.path)
+                            stamps[xy] = f"{st.st_mtime_ns}/{st.st_size}"
+                if entries:
+                    digest = hashlib.blake2b(repr(sorted(entries)).encode(), digest_size=16).digest()
+                    parts.append(("map/" + d.name, digest))
+        if not total:
+            raise InvalidSave("没有找到地图区块。请选择包含 map 的世界文件夹、map 目录或存档压缩包。")
+        for p in base.iterdir():
+            name = p.name.lower()
+            if name not in AUX or not p.is_file() or p.is_symlink():
+                continue
+            st = p.stat()
+            parts.append(("aux/" + name, st.st_mtime_ns, st.st_size))
+            if "journal" in name or name.endswith("-wal"):
+                aux[name] = bool(st.st_size)
+                busy |= bool(st.st_size)
+            elif collect:
+                aux[name] = limited(p, cap(name)) if st.st_size <= cap(name) else None
+    digest = hashlib.blake2b(repr(sorted(parts)).encode(), digest_size=16).digest()
+    return Source(base.name, aux, files, stamps=stamps, revision=Revision(digest, busy))
+
+
+def revision(path, dictionary=None, progress=lambda *a: None):
+    return source_index(path, progress, dictionary=dictionary).revision
+
+
+def directory(path, progress, dictionary=None):
+    return source_index(path, progress, True, dictionary)
 
 
 def members(path):
@@ -251,14 +293,21 @@ def open_save(path, progress, world=None, dictionary=None):
     if not path.is_dir() and not path.name.lower().endswith(EXTENSIONS):
         raise InvalidSave("可打开世界目录、map 文件夹、ZIP、TAR、TAR.GZ 或 TGZ。")
     with tempfile.SpooledTemporaryFile(max_size=32 * MB) as spool:
-        src = directory(path, progress) if path.is_dir() else archive(path, spool, world, progress)
+        if path.is_dir():
+            src = directory(path, progress, dictionary)
+        else:
+            before = revision(path, dictionary)
+            src = archive(path, spool, world, progress)
+            src.revision = Revision(
+                before.digest, any(src.aux.get(k) for k in AUX if k.endswith(("-wal", "-journal")))
+            )
         if dictionary:
             dp = Path(dictionary)
             src.aux.update(dict.fromkeys(DICT))
             src.aux[DICT[0] if dp.suffix.lower() == ".bin" else DICT[1]] = limited(dp)
         if not any(src.aux.get(name) for name in DICT):
             raise NoDictionary(
-                "地图区块没有自带物品名称。请选择同一世界的 WorldDictionary.bin 或 WorldDictionaryReadable.lua。混用其他世界的字典会错配物品。"
+                "缺少物品字典，本次未扫描。请打开完整存档目录，或选择同一世界的 WorldDictionary.bin 或 WorldDictionaryReadable.lua。混用其他世界的字典会错配物品。"
             )
         yield src
 
@@ -368,7 +417,7 @@ def database(data):
         yield db
 
 
-def players_of(aux, warnings):
+def players_of(aux, warnings, gaps=None):
     result = []
     if aux.get("players.db-wal") or aux.get("players.db-journal"):
         warnings.append("角色库有未合并的日志，已跳过角色定位。请使用正常停服后的快照。")
@@ -378,6 +427,8 @@ def players_of(aux, warnings):
     try:
         with database(aux["players.db"]) as db:
             tables = {n[0] for n in db.execute("select name from sqlite_master where type='table'")}
+            if not tables.intersection({"networkPlayers", "localPlayers"}):
+                raise ValueError("无可用的角色表")
             for table, col in [("networkPlayers", "username"), ("localPlayers", "name")]:
                 if table not in tables:
                     continue
@@ -388,5 +439,7 @@ def players_of(aux, warnings):
                     if abs(x) < 8000000 and abs(y) < 8000000 and abs(z) < 33:
                         result.append((str(name or "角色")[:50], x, y, z))
     except (sqlite3.Error, TypeError, ValueError, OverflowError) as e:
+        if gaps is not None:
+            gaps["players.db"] = "角色表不可用"
         warnings.append("无法读取角色位置 · " + str(e))
     return result

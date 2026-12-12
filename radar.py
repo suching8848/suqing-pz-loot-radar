@@ -15,11 +15,13 @@ from operator import attrgetter
 from pathlib import Path
 
 import atlas
+from machines import record
+from coverage_info import inspect_source
 from cache import scan_map, store
 from catalog import GRADES, KINDS, box_name, catalog, room_name
 from chunks import boxes_in
 from discovery import in_bounds, location_index, matches, nearby, terms
-from sources import database, dictionary_of, identity, open_save, players_of
+from sources import Revision, database, dictionary_of, identity, open_save, players_of
 
 
 def data_home():
@@ -43,6 +45,16 @@ class Place:
     vehicle: str = ""
     building: str = ""
     distance: float = math.inf
+    ground: bool = False
+    entry: tuple | None = None
+
+    @property
+    def entrance(self):
+        return f"  ·  入口线索 {self.entry[0]}, {self.entry[1]}" if self.entry else ""
+
+    @property
+    def source_type(self):
+        return "cars" if self.vehicle else "ground" if self.ground else "map"
 
     @property
     def u(self):
@@ -103,6 +115,10 @@ class World:
     art: object = None
     records: dict = field(default_factory=lambda: defaultdict(list))
     anchor: tuple | None = None
+    revision: Revision | None = None
+    gaps: dict = field(default_factory=dict)
+    preset_order: tuple[str, ...] = ()
+    machines: dict = field(default_factory=dict)
 
     def center(self, index):
         self.origin = (
@@ -120,23 +136,34 @@ class World:
         cx, cy = xy
         dup = Counter()
         for b in boxes:
+            if b.group == "地图设备":
+                record(self, xy, b)
+                continue
             if b.group == "封板线索":
                 if b.z is not None:
                     self.barricades.append((b.x, b.y, b.z, b.kind))
                 continue
-            self.stats["vehicle_boxes" if vehicle else "boxes"] += 1
+            ground = b.group == "地面散落"
+            if not ground:
+                self.stats["vehicle_boxes" if vehicle else "boxes"] += 1
             if not b.items:
                 continue
-            self.stats["vehicle_full" if vehicle else "full"] += 1
+            if not ground:
+                self.stats["vehicle_full" if vehicle else "full"] += 1
             if not vehicle:
-                self.stats["tile" if b.z != None else "xy" if b.x != None else "chunk"] += 1
-                self.stats["stacks"] += len(b.items)
+                precision = "tile" if b.z is not None else "xy" if b.x is not None else "chunk"
+                self.stats[("ground_" if ground else "") + precision] += 1
+                self.stats["ground" if ground else "stacks"] += len(b.items)
                 room = self.atlas.room(b.x, b.y, b.z)
                 label = room_name(room) if b.z != None else "位置待确认"
                 if not room and b.kind in ("postbox", "barbecue", "bin", "barbecuepropane", "doghouse"):
                     label = "室外设施"
                 src = f"map/{cx}/{cy}.bin"
-                key = (f"{b.x}_{b.y}_{b.z}" if b.z is not None else f"{cx}_{cy}@{b.start}") + "_" + b.kind
+                key = (
+                    (f"{b.x}_{b.y}_{b.z}" if b.z is not None else f"{cx}_{cy}@{b.start}") + "_" + b.kind
+                )
+                if ground:
+                    key = f"drop/{cx}/{cy}/{b.items[0][0]}/{b.extra or b.start}"
                 car = ""
             else:
                 vid, x, y, z, car = vehicle
@@ -160,7 +187,13 @@ class World:
                 b.taken,
                 b.seen,
                 car,
+                ground=ground,
+                entry=None if vehicle else self.atlas.town.entrance(b.x, b.y, b.z),
             )
+            if place.entry:
+                self.stats["entrances"] += 1
+            if not vehicle and place.z is not None and place.z < 0:
+                self.stats["below"] += 1
             self.places.append(place)
             for rid, count, off in b.items:
                 h = Hit(rid, count, place, off)
@@ -181,10 +214,17 @@ def vehicles(w, aux):
                 "select 1 from sqlite_master where type='table' and name='vehicles'"
             ).fetchone():
                 return
-            for vid, x, y, ver, d in db.execute(
-                "select id,x,y,worldversion,data from vehicles where coalesce(inMeta,0)=0 limit 100000"
+            skipped_cars = 0
+            for i, (vid, x, y, ver, d) in enumerate(
+                db.execute(
+                    "select id,x,y,worldversion,data from vehicles where coalesce(inMeta,0)=0 limit 100001"
+                )
             ):
+                if i == 100000:
+                    w.gaps["vehicles.db"] = "超过车辆读取上限"
+                    break
                 if ver not in (249, 250, 251) or not isinstance(d, bytes) or len(d) < 50:
+                    skipped_cars += 1
                     continue
                 xx, yy, z = struct.unpack_from(">fff", d, 10)
                 if (
@@ -193,6 +233,7 @@ def vehicles(w, aux):
                     or abs(yy - y) > 2
                     or abs(z) > 32
                 ):
+                    skipped_cars += 1
                     continue
                 # Optional modData precedes the rotation and vehicle script name.
                 car = "车辆"
@@ -203,6 +244,8 @@ def vehicles(w, aux):
                 v = (vid, math.floor(x), math.floor(y), math.floor(z), car)
                 w.cars.append(v)
                 w.add_boxes((v[1] // 8, v[2] // 8), boxes_in(d, w.ids), v)
+            if skipped_cars:
+                w.gaps.setdefault("vehicles.db", f"{skipped_cars:,} 条车辆记录无法读取")
             w.has_vehicles = True
     except (sqlite3.Error, ValueError, TypeError, struct.error, OverflowError) as e:
         w.warnings.append("车辆数据未能完整解析 · " + str(e))
@@ -221,13 +264,15 @@ def analyze(
         progress(5, "核对物品字典与角色")
         ids = dictionary_of(src.aux, warnings)
         uid = identity(src)
-        players = players_of(src.aux, warnings)
+        src.gaps = inspect_source(src)
+        players = players_of(src.aux, warnings, src.gaps)
         for name, v in src.aux.items():
             if v is None and not dictionary:
                 warnings.append(name + " 太大，未读取。")
         with store(cache, uid, ids, reset) as db:
             boxes, chunks, versions, skipped, cached = scan_map(src, ids, progress, db)
         if skipped:
+            src.gaps["map"] = f"跳过 {sum(skipped.values()):,} 个区块"
             warnings.append("有区块未计入 · " + "、".join(f"{r} × {n}" for r, n in skipped.items()))
         progress(73, "读取本地翻译")
         tr, dirs = atlas.assets(atlas.game_root(prefs.get("game")), src, ids, warnings, progress)
@@ -249,6 +294,9 @@ def analyze(
             cached,
             catalog(ids, tr, prefs),
         )
+        w.revision = src.revision
+        w.gaps = src.gaps
+        w.preset_order = src.preset_order
         for i, (xy, bb) in enumerate(boxes):
             w.add_boxes(xy, bb)
             boxes[i] = None
@@ -256,6 +304,8 @@ def analyze(
                 progress(94 + int(4 * i / len(boxes)), f"定位容器 · {i:,} / {len(boxes):,}")
         progress(98, "读取车辆与计算距离")
         vehicles(w, src.aux)
+        if not w.has_vehicles:
+            w.gaps.setdefault("vehicles.db", "车辆表不可用")
         progress(99, "按建筑汇总物品与幸存者屋线索")
         w.atlas.town.assign(w)
         w.center(0)
@@ -331,7 +381,7 @@ class Query:
                     continue
                 if p.building in done or p.key in marks or (self.radius and p.distance > self.radius):
                     continue
-                if self.origin == "cars" and not p.vehicle or self.origin == "map" and p.vehicle:
+                if self.origin and p.source_type != self.origin:
                     continue
                 if self.floor == "underground" and (p.z is None or p.z >= 0):
                     continue
@@ -379,15 +429,18 @@ def export_csv(path, w, rows):
                 "Z (0 为一楼)",
                 "位置依据",
                 "房间或车辆",
-                "容器",
+                "容器或散落物",
                 "距离（格）",
                 "参照角色",
                 "区块 X",
                 "区块 Y",
                 "源文件",
-                "容器偏移",
+                "物资对象偏移",
                 "物品偏移",
                 "存档已取用标记",
+                "物资来源",
+                "入口线索 X",
+                "入口线索 Y",
             ]
         )
         for h in rows:
@@ -417,7 +470,10 @@ def export_csv(path, w, rows):
                         p.source,
                         p.offset,
                         h.off,
-                        int(p.taken),
+                        "" if p.ground else int(p.taken),
+                        "地面散落" if p.ground else "车辆" if p.vehicle else "地图容器",
+                        p.entry[0] if p.entry else "",
+                        p.entry[1] if p.entry else "",
                     ),
                 )
             )

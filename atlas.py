@@ -101,7 +101,8 @@ def assets(game, src, ids, warnings, progress):
     if not names:
         names = local_preset(src.name)
         if names:
-            warnings.append("地图顺序来自本机同名联机预设，请确认与存档所属服务器一致。")
+            # Capture the preset used by this scan. Do not consult a changed INI on dismissal.
+            src.preset_order = tuple(names)
         else:
             warnings.append("未找到地图顺序，按原版底图显示。")
     if "Muldraugh, KY" not in names:
@@ -141,8 +142,10 @@ def assets(game, src, ids, warnings, progress):
                         pass
                     break
     if "Muldraugh, KY" not in paths:
+        src.gaps["assets"] = "未找到游戏目录"
         warnings.append("未找到本机游戏资源，请在设置里选择 ProjectZomboid 目录再刷新。")
     if missing := [name for name in names if name not in paths]:
+        src.gaps.setdefault("assets", "缺少地图模组")
         warnings.append("本机缺少部分地图 · " + "、".join(missing[:20]))
     return translations, [paths[name] for name in names if name in paths]
 
@@ -313,6 +316,8 @@ def load_atlas(src, paths, chunks, warnings, progress):
                 if (row[0] // 8, row[1] // 8) in chunks or row[4] < 0:
                     a.add(row)
         except (ValueError, IndexError, struct.error) as e:
+            src.gaps["map_basements.bin"] = "格式异常"
+            cellar.clear()
             warnings.append("无法读取地下室 · " + str(e))
     cells = near_cells(chunks, 256, 0)
     legacy = near_cells(chunks, 300, 50)
@@ -321,6 +326,7 @@ def load_atlas(src, paths, chunks, warnings, progress):
         try:
             meta = metadata(src.aux["map_meta.bin"], cells | legacy)
         except (ValueError, struct.error):
+            src.gaps["map_meta.bin"] = "格式异常"
             warnings.append("建筑探索记录无法读取，幸存者屋仅显示线索。")
     errors = 0
     for i, d in enumerate(paths):
@@ -355,6 +361,16 @@ def load_atlas(src, paths, chunks, warnings, progress):
                 except (ET.ParseError, OSError, ValueError, TypeError):
                     errors += 1
     if errors:
+        src.gaps["assets"] = "部分资源无法读取"
         warnings.append(f"{errors} 个地图资源未成功读取，部分区域可能缺少背景或房间。")
+    # A server backup may rely on the Map setting in Server/<world>.ini.
+    # Keep malformed files and incomplete local resources as actionable gaps.
+    if (
+        src.preset_order
+        and "map_ver.bin" not in src.aux
+        and "assets" not in src.gaps
+        and tuple(a.maps[: len(src.preset_order)]) == src.preset_order
+    ):
+        src.gaps.pop("map_ver.bin", None)
     a.town.basements(a.entries, cellar)
     return a

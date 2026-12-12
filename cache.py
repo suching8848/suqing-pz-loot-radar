@@ -8,7 +8,7 @@ from collections import Counter
 from chunks import Box, decode
 from sources import InvalidSave
 
-SCHEMA = 5
+SCHEMA = 8
 
 
 def unpack(raw):
