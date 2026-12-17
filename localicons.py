@@ -7,7 +7,6 @@ from collections import OrderedDict
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QImage, QPixmap
 
-import atlas
 from look import icon
 from sources import MB, limited
 
@@ -88,53 +87,60 @@ class LocalArt:
     def __init__(self):
         self.failed = set()
         self.keys = {}
+        self.direct = {}
         self.files = {}
         self.sheet_bytes = 0
         self.images = OrderedDict()
         self.pix = OrderedDict()
 
-    def prepare(self, game, items, progress):
-        if not game or not (game / "media").is_dir():
-            return
-        for f in ("UI", "UI2", "IconsMoveables"):
-            try:
-                self.files.update(pack_index(game / "media/texturepacks" / (f + ".pack")))
-            except (ValueError, OSError, struct.error):
-                pass
+    def prepare(self, game, items, progress, profile=None):
         items = list(items)
-        known = {item.code for item in items}
-        mods = {item.mod.casefold() for item in items}
-        branches = {}
-        for media in atlas.mod_dirs(game):
-            root = media.parent.parent if atlas.version(media.parent) >= (0,) else media.parent
-            branches.setdefault(root, []).append(media)
-        roots = [game / "media"]
-        for idx, dirs in enumerate(branches.values()):
-            if idx % 32 == 0:
-                progress(99, "匹配本机模组")
-            for media in reversed(dirs):
+        known = {item.code: item.mod.casefold() for item in items}
+        roots = []
+        if game and (game / "media").is_dir():
+            for f in ("UI", "UI2", "IconsMoveables"):
                 try:
-                    info = limited(media.parent / "mod.info", MB).decode("utf-8-sig", "replace")
-                except (OSError, ValueError):
-                    continue
-                if m := re.search(r"(?im)^\s*id\s*=\s*([^\n\r]+)", info):
-                    if m[1].strip().casefold() in mods:
-                        roots.extend(reversed(dirs))
+                    self.files.update(pack_index(game / "media/texturepacks" / (f + ".pack")))
+                except (ValueError, OSError, struct.error):
+                    pass
+            roots.append((game / "media", "pz-vanilla"))
+        if profile:
+            for row in profile.rows:
+                if row.selected:
+                    roots.extend((media, row.mod.casefold()) for media in row.selected.media)
+        # A mod without a matching local provider must never inherit an unrelated
+        # texture solely because its short item name matches.
+        available = {mod for _, mod in roots}
+        own_icons = {}
+        for index, (media, owner) in enumerate(roots):
+            if index % 8 == 0:
+                progress(99, f"读取已匹配资源 · {index} / {len(roots)}")
+            try:
+                for code, key in scripts(media):
+                    if code in known and (owner == known[code] or owner == "pz-vanilla"):
+                        self.keys[code] = key
+                folder = media / "textures"
+                if folder.is_dir():
+                    for file in folder.glob("item_*.png"):
+                        key = file.stem[5:].lower()
+                        own_icons[owner, key] = (file, 0, 0, None)
+            except (OSError, ValueError):
+                continue
+        self.direct = {}
+        for code, owner in known.items():
+            if owner not in available and owner != "pz-vanilla":
+                self.keys.pop(code, None)
+                continue
+            key = self.keys.setdefault(code, code.split(".", 1)[-1].lower())
+            for candidate in dict.fromkeys((key, key.removeprefix("item_"))):
+                ref = own_icons.get((owner, candidate)) or own_icons.get(("pz-vanilla", candidate))
+                if ref:
+                    self.direct[code] = ref
                     break
-        for index, media in enumerate(roots):
-            if index % 4 == 0:
-                progress(99, f"读取本机物品图标 · {index} / {len(roots)}")
-            for code, key in scripts(media):
-                if code in known:
-                    self.keys.setdefault(code, key)
-            folder = media / "textures"
-            if folder.is_dir():
-                for file in folder.glob("item_*.png"):
-                    self.files.setdefault(file.stem[5:].lower(), (file, 0, 0, None))
-        for code in known:
-            self.keys.setdefault(code, code.split(".", 1)[-1].lower())
 
     def resolve(self, code):
+        if code in self.direct:
+            return self.direct[code]
         name = self.keys.get(code, "")
         return self.files.get(name) or self.files.get(name.removeprefix("item_"))
 

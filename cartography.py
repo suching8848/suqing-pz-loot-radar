@@ -510,6 +510,7 @@ class Scene:
                 "发电机": ("电", "#2b659e"),
                 "熔炉": ("炉", "#b35021"),
                 "织布机": ("织", "#7960ad"),
+                "模组设备": ("机", "#08766d"),
             }
             for m in sorted(self.devices, key=lambda d: d.key == self.active_machine):
                 active = m.key == self.active_machine
@@ -761,7 +762,7 @@ class Scene:
                         "plan": "搜刮路线   /   直线估算",
                         "house": "建筑物资与幸存者屋候选",
                         "pins": "个人地标",
-                        "machine": f"已放置设备  {len(self.devices)} 处   /   电 · 炉 · 织",
+                        "machine": f"已放置设备  {len(self.devices)} 处   /   电 · 炉 · 织 · 机",
                     }[self.mode]
                 ),
             )

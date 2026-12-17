@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
 )
 
+import device_rules
+from modmatch import workshop_path
+from mod_panel import diagnostics, show_mods
 from atlas import game_root
 from catalog import GRADES
 from coverage_info import guidance, can_ignore_preset, preset_ignored, preset_notes
@@ -41,24 +44,27 @@ class Settings(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
         self.setWindowTitle("偏好设置与价值规则")
-        self.setMinimumWidth(515)
+        self.setMinimumWidth(550)
+        self.resize(590, 585)
         layout = col(self, 22, 10)
         p = parent.prefs
         self.scale = combo([("紧凑 · 13", 13), ("标准 · 15", 15), ("大号 · 16", 16), ("特大 · 18", 18)])
         self.scale.setCurrentIndex(max(0, self.scale.findData(p.get("size", 15))))
         layout.addLayout(row(txt("界面字号", "title"), 1, self.scale))
-        layout.addWidget(txt("本地地图与翻译", "title"))
-        self.root = QLineEdit(str(game_root(p.get("game")) or ""))
-        self.root.setPlaceholderText("包含 media 的 ProjectZomboid 游戏目录")
-        browse = btn("浏览", "folder")
-        browse.clicked.connect(self.browse)
-        layout.addLayout(row(self.root, browse))
+        layout.addWidget(txt("本机资源", "title"))
+        self.root = QLineEdit(p.get("game", ""))
+        self.root.setPlaceholderText(str(game_root() or "自动查找 ProjectZomboid 游戏目录"))
+        self.workshop = QLineEdit(p.get("workshop", ""))
+        self.workshop.setPlaceholderText("自动查找 Steam 库 · 可选 108600 目录")
+        self.devices = QLineEdit(p.get("device_rules", ""))
+        self.devices.setPlaceholderText("内置设备规则 · 可选扩展 JSON")
+        for title, field in (("游戏", self.root), ("工坊", self.workshop), ("设备", self.devices)):
+            field.setClearButtonEnabled(True)
+            browse = btn("浏览")
+            browse.clicked.connect(lambda _, edit=field: self.browse(edit))
+            layout.addLayout(row(txt(title, "data"), field, browse))
         layout.addWidget(
-            txt(
-                "会从对应 Steam 库和用户的 Zomboid/mods 读取可用地图与翻译。更换目录后请刷新当前存档。",
-                "sub",
-                True,
-            )
+            txt("清空路径可恢复自动识别和内置规则。保存资源变更后会重新读取当前存档。", "sub", True)
         )
         layout.addSpacing(8)
         layout.addWidget(txt("关键词评级", "title"))
@@ -72,7 +78,8 @@ class Settings(QDialog):
         self.rules = QPlainTextEdit()
         self.rules.setPlainText("\n".join(k + " = " + GRADES[g] for k, g in p.get("keywords", [])))
         self.rules.setPlaceholderText("传奇 = SS\nBase.ElectronicsMag4 = SSS\nSHDEquipment = A")
-        self.rules.setMinimumHeight(120)
+        self.rules.setMinimumHeight(78)
+        self.rules.setMaximumHeight(132)
         layout.addWidget(self.rules)
         layout.addWidget(
             txt(
@@ -89,16 +96,41 @@ class Settings(QDialog):
         cancel.clicked.connect(self.reject)
         layout.addLayout(row(1, cancel, save))
 
-    def browse(self):
-        d = QFileDialog.getExistingDirectory(self, "选择游戏目录", self.root.text())
+    def browse(self, field):
+        if field is self.devices:
+            d, _ = QFileDialog.getOpenFileName(self, "选择设备规则", field.text(), "设备规则 (*.json)")
+        else:
+            d = QFileDialog.getExistingDirectory(
+                self,
+                "选择游戏目录" if field is self.root else "选择 Steam 库或工坊 108600 目录",
+                field.text(),
+            )
         if d:
-            self.root.setText(d)
+            field.setText(d)
 
     def apply(self):
         root = self.root.text().strip()
         if root and not (Path(root) / "media/maps").is_dir():
             QMessageBox.warning(self, "路径无效", "请选择包含 media/maps 的游戏根目录。")
             return
+        workshop = self.workshop.text().strip()
+        if workshop and not workshop_path(workshop):
+            QMessageBox.warning(
+                self,
+                "工坊路径无效",
+                "请选择包含 workshop/content/108600 的 Steam 库，或直接选择 108600 目录。",
+            )
+            return
+        devices = self.devices.text().strip()
+        if devices:
+            try:
+                world = self.parent().w
+                device_rules.compile_rules(
+                    world.profile.active if world else set(), device_rules.read_rules(devices)
+                )
+            except (OSError, ValueError, RecursionError) as e:
+                QMessageBox.warning(self, "设备规则无效", str(e)[:240])
+                return
         rules = []
         for n, s in enumerate(self.rules.toPlainText().splitlines(), 1):
             if not s.strip():
@@ -109,7 +141,13 @@ class Settings(QDialog):
                 QMessageBox.warning(self, "规则格式有误", f"请检查第 {n} 行。示例  传奇 = SS")
                 return
             rules.append([pattern.strip(), GRADES.index(grade)])
-        self.parent().prefs.update(game=root, keywords=rules, size=self.scale.currentData())
+        self.parent().prefs.update(
+            game=root,
+            workshop=workshop,
+            device_rules=devices,
+            keywords=rules,
+            size=self.scale.currentData(),
+        )
         self.accept()
 
 
@@ -119,7 +157,8 @@ def report(w):
         w.name,
         *guidance(w.gaps),
         *preset_notes(w),
-        "适配 B42.22.2   /   存档区块格式  "
+        *diagnostics(w),
+        f"模组匹配分支 {w.profile.branch_label}   /   存档区块格式  "
         + "、".join(f"{v} × {n:,}" for v, n in sorted(w.versions.items())),
         f"共解析 {len(w.chunks):,} 个区块，复用 {w.cached:,} 个，跳过 {sum(w.skipped.values()):,} 个。用时 {w.elapsed:.1f} 秒。",
         f"字典共 {len(w.ids):,} 种物品，实际匹配 {len(w.hits):,} 种。",
@@ -144,7 +183,7 @@ def report(w):
         "",
         f"建筑汇总  ·  {len(w.atlas.town.houses):,} 栋，{sum(bool(b.places) for b in w.atlas.town.houses.values()):,} 栋有物资。",
         f"自动幸存者屋候选  ·  高度疑似 {sum(b.signal == 2 for b in w.atlas.town.clues)} 栋，可能 {sum(b.signal == 1 for b in w.atlas.town.clues)} 栋。此处不含手动修改。",
-        "住宅布局、外墙木板与到访、探索标记只能提供线索。进入建筑页可确认或排除。",
+        "符合住宅条件且一楼外墙有至少 2 处木板封挡，就会列入候选。到访与探索标记仅用于提高置信度。可在建筑页确认或排除。",
         "建筑使用能归属到具体房间的物资。清单按需选点，包含可定位的车内与室外物资，虚线不判断通行条件。",
         "",
         "地图来源",
@@ -168,7 +207,9 @@ def show_report(parent):
     d.setWindowTitle("扫描详情与数据范围")
     d.resize(575, 600)
     box = col(d, 18, 12)
-    box.addWidget(txt("本次扫描", "title"))
+    mods = btn("模组兼容")
+    mods.clicked.connect(lambda: d.done(4))
+    box.addLayout(row(txt("本次扫描", "title"), 1, mods))
     msg = QPlainTextEdit()
     msg.setReadOnly(True)
     pending = parent.pending_gaps
@@ -193,3 +234,5 @@ def show_report(parent):
         parent.choose_dir()
     elif result == 3 and parent.w is world:
         parent.set_map_notice_ignored(not ignored)
+    elif result == 4 and parent.w is world:
+        show_mods(parent)

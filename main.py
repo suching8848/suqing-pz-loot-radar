@@ -39,6 +39,7 @@ def check(path, out):
         from cartography import Scene
         from desktop import Scanner, Window
         from dialogs import report
+        from mod_panel import export_lines, lines_for
         from radar import Query, export_csv
         from machines import filtered, export_machines
         from collections import Counter
@@ -60,7 +61,10 @@ def check(path, out):
         ranked_ids = {h.rid for h in hits}
         icons = LocalArt()
         icons.prepare(
-            game_root(wdw.prefs.get("game")), [w.items[r] for r in ranked_ids], lambda *a: None
+            game_root(wdw.prefs.get("game")),
+            [w.items[r] for r in ranked_ids],
+            lambda *a: None,
+            w.profile,
         )
         for rid in ranked_ids:
             icons.item(w.items[rid])
@@ -79,6 +83,7 @@ def check(path, out):
         if not scene.image(1520, 1000).save(str(out / "map.png")):
             raise RuntimeError("PNG 写入失败")
         export_csv(out / "loot.csv", w, hits)
+        export_lines(out / "mods.csv", lines_for(w))
         devices = filtered(w)
         export_machines(out / "machines.csv", devices, w.origin)
         if devices:
@@ -96,6 +101,7 @@ def check(path, out):
             stats=w.stats,
             skipped=w.skipped,
             gaps=w.gaps,
+            compatibility=w.profile.counts(),
             preset_map_count=len(w.preset_order),
             machines=len(devices),
             machine_types=Counter(m.family for m in devices),

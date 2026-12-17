@@ -377,7 +377,13 @@ class Planner:
     def devices_page(self):
         layout = col(self.sections["machine"], 12, 8)
         self.machine_type = combo(
-            [("全部设备", ""), ("发电机", "发电机"), ("熔炉与高炉", "熔炉"), ("织布机", "织布机")]
+            [
+                ("全部设备", ""),
+                ("发电机", "发电机"),
+                ("熔炉与高炉", "熔炉"),
+                ("织布机", "织布机"),
+                ("模组设备", "模组设备"),
+            ]
         )
         self.machine_query = QLineEdit()
         self.machine_query.setClearButtonEnabled(True)
@@ -396,7 +402,9 @@ class Planner:
         self.device_export = action("导出列表", self.export_devices, tip="导出当前筛选的设备坐标 CSV")
         layout.addLayout(row(self.device_copy, self.device_pin, self.device_export, gap=5))
         layout.addWidget(
-            txt("只查已保存区块内的原版设备。查找收在容器或车辆里的发电机，请切换到物资。", "sub", True)
+            txt(
+                "只查已保存区块中有识别规则的设备。收在容器或车辆里的发电机可在物资页查找。", "sub", True
+            )
         )
         self.machine_type.currentIndexChanged.connect(self.list_devices)
         self.machine_query.textChanged.connect(self.list_devices)
@@ -439,7 +447,16 @@ class Planner:
                     if row_data[0] == key:
                         self.device_list.setCurrentIndex(self.device_list.lines.index(i))
                         break
-            self.device_desc.setText(m.name + "    " + m.coords + "\n" + m.state + "  ·  Base." + m.code)
+            self.device_desc.setText(
+                m.name
+                + "    "
+                + m.coords
+                + "\n"
+                + m.state
+                + "  ·  "
+                + m.full_id
+                + ("  ·  " + m.mod if m.mod else "")
+            )
             if m.x is not None:
                 s.focus_tile = (m.x, m.y, m.z)
             if move:
@@ -606,7 +623,10 @@ class Planner:
             )
             d = f"  ·  {b.distance:,.0f} 格" if self.w.origin else ""
             title = f"{b.title}  {b.coords}"
-            note = f"{b.total:,} 件  ·  S+ {b.premium} 件{d}" + ("  ·  部分" if b.partial else "")
+            boards = f"木板 {len(b.wood)} 处  ·  " if self.clue_b.isChecked() else ""
+            note = f"{boards}{b.total:,} 件  ·  S+ {b.premium} 件{d}" + (
+                "  ·  部分" if b.partial else ""
+            )
             rows.append(
                 (
                     b.key,
@@ -675,7 +695,7 @@ class Planner:
         title = tag + " · 幸存者屋" if status(b, self.page) > 0 else tag or "没有足够的幸存者屋线索"
         self.bproof.setText(title + "\n" + b.reason())
         self.bproof.setToolTip(
-            "住宅布局、房间数、独立木板位置、到访与探索标记共同判断。玩家加固房屋也可能符合条件。"
+            "符合住宅条件且一楼外墙至少有 2 处木板封挡就列为候选。至少 3 处、无金属封板且到访与全部房间探索标记均为“是”时，标为高度疑似。"
         )
         self.review.setCurrentIndex(
             max(0, self.review.findData(self.page["reviews"].get(b.key, "auto")))

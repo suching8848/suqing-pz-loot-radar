@@ -11,50 +11,23 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 
+import modmatch
 from buildings import Town, metadata
 from sources import MB, Cursor, limited
+from version import CURRENT, FORMATS
 
 
 def game_root(value=""):
     if value:
         return Path(value)
-    for path in (
-        Path("D:/steam/steamapps/common/ProjectZomboid"),
-        Path("C:/Program Files (x86)/Steam/steamapps/common/ProjectZomboid"),
-        Path.cwd(),
-    ):
+    for path in [*(lib / "steamapps/common/ProjectZomboid" for lib in modmatch.libraries()), Path.cwd()]:
         if (path / "media/maps/Muldraugh, KY").is_dir():
             return path
     return None
 
 
-def version(path):
-    if path.name == "common":
-        return (0,)
-    if re.fullmatch(r"42(?:\.\d+){0,2}", path.name):
-        v = tuple(map(int, path.name.split(".")))
-        if v <= (42, 22, 2):
-            return v
-    return (-1,)
-
-
-def mod_dirs(g):
-    bases = [Path.home() / "Zomboid/mods"]
-    if g:
-        workshop = g.parent.parent / "workshop/content/108600"
-        if workshop.is_dir():
-            bases.extend(p / "mods" for p in workshop.iterdir() if p.is_dir())
-    for base in bases:
-        if not base.is_dir():
-            continue
-        for mod in base.iterdir():
-            if not mod.is_dir():
-                continue
-            branches = [d for d in mod.iterdir() if version(d) > (0,) and d.is_dir()]
-            targets = [mod / "common", max(branches, key=version) if branches else mod]
-            for t in targets:
-                if (t / "media").is_dir():
-                    yield t / "media"
+def mod_dirs(game, workshop="", target=CURRENT):
+    return modmatch.providers(game, workshop, target)
 
 
 def load_translations(p):
@@ -72,17 +45,6 @@ def load_translations(p):
     }
 
 
-def local_preset(name):
-    if not re.fullmatch(r"[\w .()-]{1,150}", name):
-        return []
-    f = Path.home() / "Zomboid/Server" / (name + ".ini")
-    if f.is_file():
-        for line in limited(f, MB).decode("utf-8-sig", "replace").splitlines():
-            if line.startswith("Map="):
-                return [x.strip() for x in line[4:].split(";") if x.strip()]
-    return []
-
-
 def map_list(aux):
     if raw := aux.get("map_ver.bin"):
         if len(raw) >= 8:
@@ -97,11 +59,12 @@ def map_list(aux):
 
 
 def assets(game, src, ids, warnings, progress):
+    profile = src.profile
+    profile.game = game
     names = map_list(src.aux)
     if not names:
-        names = local_preset(src.name)
+        names = list(profile.maps)
         if names:
-            # Capture the preset used by this scan. Do not consult a changed INI on dismissal.
             src.preset_order = tuple(names)
         else:
             warnings.append("未找到地图顺序，按原版底图显示。")
@@ -109,24 +72,16 @@ def assets(game, src, ids, warnings, progress):
         names.append("Muldraugh, KY")
     paths = {}
     translations = {"CN": {}, "EN": {}}
-    mods = list(mod_dirs(game))
-
-    # Load fallback names first, then compatibility packs, then official vanilla names.
-    def prio(p):
-        return (
-            2 if "B42ModTrans" in str(p) else 1 if "translat" in str(p).lower() else 0,
-            version(p.parent),
-        )
-
-    mods.sort(key=prio)
-    if game:
-        mods.append(game / "media")
+    options = mod_dirs(game, profile.workshop_path, profile.target) if profile.order else ()
+    modmatch.match(profile, options, src)
+    # Start with vanilla, then overlay enabled sources in save order, common before versioned media.
+    mods = ([game / "media"] if game else []) + profile.media
     for i, media in enumerate(mods):
         if i % 100 == 0:
             progress(75 + int(i * 4 / len(mods)), f"索引游戏与工坊 · {i} / {len(mods)}")
         folder = media / "maps"
         if folder.is_dir():
-            for p in folder.iterdir():
+            for p in modmatch.dirs(folder):
                 if p.is_dir() and p.name in names:
                     paths[p.name] = p
         f = media / "lua/shared/Translate"
@@ -205,7 +160,7 @@ def header_rooms(path, groups=None):
 def basement_data(data, groups=None):
     c = Cursor(data)
     magic, ver, sub = c.get("4sII")
-    if magic != b"BSMT" or sub != 1 or ver not in (249, 250, 251):
+    if magic != b"BSMT" or sub != 1 or ver not in FORMATS:
         raise ValueError("格式不支持")
     access = []
     rooms = []
@@ -304,6 +259,14 @@ class Atlas:
         )
 
 
+def format_error(data, magic):
+    if data.startswith(magic) and len(data) >= 8:
+        version = int.from_bytes(data[4:8], "big")
+        if version not in FORMATS:
+            return f"暂不支持格式 {version}"
+    return "格式异常"
+
+
 def load_atlas(src, paths, chunks, warnings, progress):
     a = Atlas()
     cellar = []
@@ -316,7 +279,7 @@ def load_atlas(src, paths, chunks, warnings, progress):
                 if (row[0] // 8, row[1] // 8) in chunks or row[4] < 0:
                     a.add(row)
         except (ValueError, IndexError, struct.error) as e:
-            src.gaps["map_basements.bin"] = "格式异常"
+            src.gaps["map_basements.bin"] = format_error(data, b"BSMT")
             cellar.clear()
             warnings.append("无法读取地下室 · " + str(e))
     cells = near_cells(chunks, 256, 0)
@@ -326,7 +289,7 @@ def load_atlas(src, paths, chunks, warnings, progress):
         try:
             meta = metadata(src.aux["map_meta.bin"], cells | legacy)
         except (ValueError, struct.error):
-            src.gaps["map_meta.bin"] = "格式异常"
+            src.gaps["map_meta.bin"] = format_error(src.aux["map_meta.bin"], b"META")
             warnings.append("建筑探索记录无法读取，幸存者屋仅显示线索。")
     errors = 0
     for i, d in enumerate(paths):

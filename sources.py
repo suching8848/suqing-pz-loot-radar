@@ -117,6 +117,8 @@ class Source:
     revision: Revision | None = None
     gaps: dict = field(default_factory=dict)
     preset_order: tuple[str, ...] = ()
+    server: dict = field(default_factory=dict)
+    profile: object = None
 
     def chunks(self, skip=None):
         if self.spool is not None:
@@ -239,8 +241,21 @@ def members(path):
                     yield m.name, m.size, lambda: arc.extractfile(m)
 
 
+def server_fields(data):
+    # A server INI can contain credentials. Retain only the three public lists.
+    selected = {}
+    for line in data.decode("utf-8-sig", "replace").splitlines():
+        key, sep, value = line.partition("=")
+        key = key.strip().lower()
+        if sep and key in ("mods", "map", "workshopitems"):
+            selected[key] = tuple(s.strip().lstrip("\\") for s in value.split(";") if s.strip())
+    return selected
+
+
 def archive(path, spool, world, progress):
     groups = defaultdict(dict)
+    configs = {}
+    config_size = 0
     total = 0
     with closing(members(path)) as it:
         for i, (name, size, opener) in enumerate(it):
@@ -249,6 +264,15 @@ def archive(path, spool, world, progress):
             if i % 512 == 0:
                 progress(3, f"正在读取压缩包 · {i:,} 个文件")
             root, k = key_of(name)
+            if k is None and name.lower().endswith(".ini") and 0 < size <= 2 * MB:
+                folder, _, filename = name.replace("\\", "/").rpartition("/")
+                if folder.casefold().split("/")[-1] == "server" and config_size + size <= 8 * MB:
+                    key = filename[:-4].casefold()
+                    config_size += size
+                    with opener() as stream:
+                        fields = server_fields(stream.read(size))
+                    if fields:
+                        configs[key] = fields if key not in configs else {}
             if k is None or (world is not None and world != root):
                 continue
             if k in groups[root]:
@@ -282,7 +306,8 @@ def archive(path, spool, world, progress):
         else:
             spool.seek(value[0])
             aux[k] = spool.read(value[1])
-    return Source(root.split("/")[-1] or path.name.split(".")[0], aux, files, spool, root)
+    name = root.split("/")[-1] or path.name.split(".")[0]
+    return Source(name, aux, files, spool, root, server=configs.get(name.casefold(), {}))
 
 
 @contextmanager
@@ -341,7 +366,7 @@ class Cursor:
         return range(n)
 
 
-def binary_dict(data):
+def binary_dict(data, removed=None):
     c = Cursor(data)
     if c.get("I") != 1:
         raise InvalidSave("未知物品字典版本。")
@@ -357,6 +382,8 @@ def binary_dict(data):
         rid = c.get("H")
         full = idx(modules) + "." + c.string()
         flags = c.byte()
+        if flags & 8 and removed is not None:
+            removed.add(rid)
         mod = idx(mods) if flags & 1 else "pz-vanilla"
         if flags & 16:
             for _ in range(c.byte() if flags & 32 else 1):
@@ -369,7 +396,7 @@ def binary_dict(data):
     return items
 
 
-def text_dict(data):
+def text_dict(data, removed=None):
     txt = data.decode("utf-8-sig", errors="replace").split("---- ENTITIES", 1)[0]
     rows = re.findall(
         r'registryID\s*=\s*(\d+),\s*fulltype\s*=\s*"([^"\n]+)"(?:,\s*modID\s*=\s*"([^"\n]+)")?', txt
@@ -377,15 +404,25 @@ def text_dict(data):
     res = {int(i): (s, m or "未知") for i, s, m in rows}
     if not res or len(res) != len(rows):
         raise InvalidSave("可读字典的记录缺失或重复。")
+    if removed is not None:
+        removed.update(
+            int(m[1])
+            for m in re.finditer(r"\bregistryID\s*=\s*(\d+),[^{}]*?\bremoved\s*=\s*true\b", txt)
+            if int(m[1]) in res
+        )
     return res
 
 
-def dictionary_of(aux, warnings):
+def dictionary_of(aux, warnings, removed=None):
     variants = []
     for name, parse in zip(DICT, (binary_dict, text_dict)):
         if aux.get(name):
             try:
-                variants.append(parse(aux[name]))
+                inactive = set()
+                parsed = parse(aux[name], inactive)
+                if not variants and removed is not None:
+                    removed.update(inactive)
+                variants.append(parsed)
             except (IndexError, ValueError, struct.error) as ex:
                 warnings.append(f"{name} 未能解析 · {ex}")
     if not variants:

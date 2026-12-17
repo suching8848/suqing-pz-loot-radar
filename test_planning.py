@@ -5,6 +5,7 @@ import struct
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from atlas import header_rooms
@@ -48,11 +49,50 @@ class BuildingTests(unittest.TestCase):
         for other, n, wood, visited in [
             (names, 3, 1, True),
             (names, 21, 9, True),
-            (names, 4, 7, False),
+            (names, 4, 0, False),
+            (names | {"derelict"}, 4, 7, False),
             ({"garage"}, 2, 4, True),
             (names | {"empty"}, 4, 8, True),
         ]:
             self.assertFalse(evidence(other, n, wood, 0, visited, True))
+
+    def test_wood_candidates_with_missing_or_negative_metadata(self):
+        names = {"bedroom", "bathroom", "kitchen"}
+        for visited in (False, None, True):
+            for explored in (False, None, True):
+                with self.subTest(visited=visited, explored=explored):
+                    self.assertEqual(evidence(names, 8, 1, 2, visited, explored), 0)
+                    self.assertEqual(evidence(names, 8, 2, 0, visited, explored), 1)
+                    self.assertEqual(evidence(names, 8, 3, 1, visited, explored), 1)
+                    expected = 2 if visited and explored else 1
+                    for wood in (3, 4, 8, 9):
+                        self.assertEqual(evidence(names, 8, wood, 0, visited, explored), expected)
+
+    def test_boarded_home_with_older_building_state(self):
+        # The chunk contains boards but map_meta still has negative flags.
+        rooms = [
+            [(1, 1, 2, 4, 0, "livingroom")],
+            [(3, 1, 2, 4, 0, "bathroom")],
+            [(1, 1, 4, 4, 1, "bedroom")],
+        ]
+        cell = (0, 0)
+        key = meta_id(cell, [r[0] for r in rooms])
+        flags = {meta_id(cell, r): False for r in rooms}
+        town = Town()
+        town.add(cell, rooms, {cell: ({key: False}, flags)}, {cell})
+        house = town.find(2, 2, 0)
+        boards = [(1, 0, 0, "木板"), (1, 0, 0, "木板"), (5, 2, 0, "木板"), (4, 5, 0, "木板")]
+        town.assign(SimpleNamespace(places=[], barricades=boards, items={}))
+        self.assertEqual((house.visited, house.explored, len(house.wood)), (False, False, 3))
+        self.assertEqual(town.clues, [house])
+        self.assertEqual(house.signal, 1)
+        page = book({}, "test")
+        page["reviews"][house.key] = "no"
+        self.assertEqual(status(house, page), -1)
+        page["reviews"][house.key] = "yes"
+        self.assertEqual(status(house, page), 3)
+        del page["reviews"][house.key]
+        self.assertEqual(status(house, page), 1)
 
     def test_adjacency_and_duplicate_planks(self):
         town = Town()

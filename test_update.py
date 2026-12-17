@@ -86,7 +86,7 @@ class GroundTests(unittest.TestCase):
         self.assertEqual(world_items(b"\x01" + valid, {13: 1}, [parent]), [])
 
     def test_noncontiguous_mask_roof_and_partial_attachments(self):
-        for version in (249, 250, 251):
+        for version in (249, 250, 251, 253):
             layers = {
                 z: square(z, [dropped(z + 10)], sprite=s)
                 for z, s in [(-2, 0x5411), (-1, 0x5411), (0, 0x600D), (2, 0x34481009), (8, 0x76FC28F1)]

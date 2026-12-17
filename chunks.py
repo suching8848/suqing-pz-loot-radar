@@ -4,8 +4,11 @@ import bisect
 import re
 import struct
 import zlib
-from machines import placed
 from dataclasses import dataclass
+
+from device_rules import placed as placed_mod
+from machines import placed
+from version import FORMATS
 
 HEADER = struct.Struct(">BIIQ")
 STACK = struct.Struct(">IIHB")
@@ -343,13 +346,13 @@ def locate(d, boxes, cx, cy):
             b.z = levels[j]
 
 
-def decode(d, xy, ids):
+def decode(d, xy, ids, devices=None):
     if len(d) < 40:
         return 0, [], "空文件或截断"
     debug, ver, size, crc = HEADER.unpack_from(d)
     if size != len(d) or zlib.crc32(memoryview(d)[17:]) != crc:
         return ver, [], "长度或 CRC 错误"
-    if debug or ver not in (249, 250, 251):
+    if debug or ver not in FORMATS:
         return ver, [], f"不支持的区块格式 {ver}" + (" 调试" if debug else "")
     boxes = boxes_in(d, ids)
     if b"\x04\x01\x06" in d or b"\x06\x01\x06" in d:
@@ -380,6 +383,9 @@ def decode(d, xy, ids):
         boxes.append(Box(label, m.start(), m.end(), False, False, 0, [], group="封板线索"))
     for code, start, end, sprite in placed(d, boxes):
         boxes.append(Box(code, start, end, False, False, 0, [], group="地图设备", extra=sprite))
+    if devices:
+        for code, start, end, sprite in placed_mod(d, boxes, devices):
+            boxes.append(Box(code, start, end, False, False, 0, [], group="地图设备", extra=sprite))
     if boxes:
         boxes.sort(key=lambda b: b.start)
         locate(d, boxes, *xy)

@@ -15,13 +15,16 @@ from operator import attrgetter
 from pathlib import Path
 
 import atlas
-from machines import record
-from coverage_info import inspect_source
+import device_rules
+import modmatch
 from cache import scan_map, store
 from catalog import GRADES, KINDS, box_name, catalog, room_name
 from chunks import boxes_in
+from coverage_info import inspect_source
 from discovery import in_bounds, location_index, matches, nearby, terms
+from machines import record
 from sources import Revision, database, dictionary_of, identity, open_save, players_of
+from version import FORMATS, matching_target
 
 
 def data_home():
@@ -119,6 +122,7 @@ class World:
     gaps: dict = field(default_factory=dict)
     preset_order: tuple[str, ...] = ()
     machines: dict = field(default_factory=dict)
+    profile: modmatch.Profile = field(default_factory=modmatch.Profile)
 
     def center(self, index):
         self.origin = (
@@ -146,14 +150,20 @@ class World:
             ground = b.group == "地面散落"
             if not ground:
                 self.stats["vehicle_boxes" if vehicle else "boxes"] += 1
-            if not b.items:
+            items = b.items
+            if self.profile.removed and items:
+                for rid, count, _ in items:
+                    if rid in self.profile.removed:
+                        self.profile.history[rid] += count
+                items = [v for v in items if v[0] not in self.profile.removed]
+            if not items:
                 continue
             if not ground:
                 self.stats["vehicle_full" if vehicle else "full"] += 1
             if not vehicle:
                 precision = "tile" if b.z is not None else "xy" if b.x is not None else "chunk"
                 self.stats[("ground_" if ground else "") + precision] += 1
-                self.stats["ground" if ground else "stacks"] += len(b.items)
+                self.stats["ground" if ground else "stacks"] += len(items)
                 room = self.atlas.room(b.x, b.y, b.z)
                 label = room_name(room) if b.z != None else "位置待确认"
                 if not room and b.kind in ("postbox", "barbecue", "bin", "barbecuepropane", "doghouse"):
@@ -163,7 +173,7 @@ class World:
                     (f"{b.x}_{b.y}_{b.z}" if b.z is not None else f"{cx}_{cy}@{b.start}") + "_" + b.kind
                 )
                 if ground:
-                    key = f"drop/{cx}/{cy}/{b.items[0][0]}/{b.extra or b.start}"
+                    key = f"drop/{cx}/{cy}/{items[0][0]}/{b.extra or b.start}"
                 car = ""
             else:
                 vid, x, y, z, car = vehicle
@@ -171,7 +181,7 @@ class World:
                 key = f"v{vid}_{b.kind}"
                 src = f"vehicles.db #{vid}"
                 label = car.removeprefix("Base.")
-                self.stats["vehicle_stacks"] += len(b.items)
+                self.stats["vehicle_stacks"] += len(items)
             dup[key] += 1
             place = Place(
                 b.x,
@@ -195,7 +205,7 @@ class World:
             if not vehicle and place.z is not None and place.z < 0:
                 self.stats["below"] += 1
             self.places.append(place)
-            for rid, count, off in b.items:
+            for rid, count, off in items:
                 h = Hit(rid, count, place, off)
                 self.hits[rid].append(h)
                 self.records[place].append(h)
@@ -215,6 +225,7 @@ def vehicles(w, aux):
             ).fetchone():
                 return
             skipped_cars = 0
+            unsupported = Counter()
             for i, (vid, x, y, ver, d) in enumerate(
                 db.execute(
                     "select id,x,y,worldversion,data from vehicles where coalesce(inMeta,0)=0 limit 100001"
@@ -223,12 +234,21 @@ def vehicles(w, aux):
                 if i == 100000:
                     w.gaps["vehicles.db"] = "超过车辆读取上限"
                     break
-                if ver not in (249, 250, 251) or not isinstance(d, bytes) or len(d) < 50:
+                if ver not in FORMATS:
+                    unsupported[ver if isinstance(ver, int) else "未知"] += 1
+                    skipped_cars += 1
+                    continue
+                if (
+                    not isinstance(d, bytes)
+                    or len(d) < 50
+                    or not isinstance(x, (int, float))
+                    or not isinstance(y, (int, float))
+                ):
                     skipped_cars += 1
                     continue
                 xx, yy, z = struct.unpack_from(">fff", d, 10)
                 if (
-                    not all(math.isfinite(k) for k in (xx, yy, z))
+                    not all(math.isfinite(k) for k in (xx, yy, z, x, y))
                     or abs(xx - x) > 2
                     or abs(yy - y) > 2
                     or abs(z) > 32
@@ -245,7 +265,12 @@ def vehicles(w, aux):
                 w.cars.append(v)
                 w.add_boxes((v[1] // 8, v[2] // 8), boxes_in(d, w.ids), v)
             if skipped_cars:
-                w.gaps.setdefault("vehicles.db", f"{skipped_cars:,} 条车辆记录无法读取")
+                reason = f"{skipped_cars:,} 条车辆记录无法读取"
+                if unsupported:
+                    reason += "，暂不支持格式 " + "、".join(
+                        f"{v} × {n}" for v, n in unsupported.most_common(4)
+                    )
+                w.gaps.setdefault("vehicles.db", reason)
             w.has_vehicles = True
     except (sqlite3.Error, ValueError, TypeError, struct.error, OverflowError) as e:
         w.warnings.append("车辆数据未能完整解析 · " + str(e))
@@ -262,17 +287,25 @@ def analyze(
         warnings.append("使用手动指定的字典，请确认该文件来自同一世界。")
     with open_save(path, progress, world, dictionary) as src:
         progress(5, "核对物品字典与角色")
-        ids = dictionary_of(src.aux, warnings)
+        removed = set()
+        ids = dictionary_of(src.aux, warnings, removed)
         uid = identity(src)
         src.gaps = inspect_source(src)
+        src.profile = modmatch.bind(src, uid, ids, removed, prefs, atlas.map_list(src.aux))
         players = players_of(src.aux, warnings, src.gaps)
         for name, v in src.aux.items():
             if v is None and not dictionary:
                 warnings.append(name + " 太大，未读取。")
-        with store(cache, uid, ids, reset) as db:
+        src.profile.devices = device_rules.prepare(src.profile, prefs, src.gaps)
+        with store(cache, uid, ids, reset, src.profile.devices.key) as db:
             boxes, chunks, versions, skipped, cached = scan_map(src, ids, progress, db)
+        src.profile.target = matching_target(src.aux, versions)
         if skipped:
-            src.gaps["map"] = f"跳过 {sum(skipped.values()):,} 个区块"
+            reason = f"跳过 {sum(skipped.values()):,} 个区块"
+            unsupported = [r for r in skipped if r.startswith("不支持的区块格式")]
+            if unsupported:
+                reason += "，" + "、".join(unsupported[:4])
+            src.gaps["map"] = reason
             warnings.append("有区块未计入 · " + "、".join(f"{r} × {n}" for r, n in skipped.items()))
         progress(73, "读取本地翻译")
         tr, dirs = atlas.assets(atlas.game_root(prefs.get("game")), src, ids, warnings, progress)
@@ -296,6 +329,7 @@ def analyze(
         )
         w.revision = src.revision
         w.gaps = src.gaps
+        w.profile = src.profile
         w.preset_order = src.preset_order
         for i, (xy, bb) in enumerate(boxes):
             w.add_boxes(xy, bb)

@@ -6,14 +6,15 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from catalog import room_name
+from version import FORMATS
 
 
 def metadata(data, needed):
-    """B42.22.2 map_meta.bin grid. Ignore the unrelated tail (zones and other state)."""
+    """B42 map_meta.bin grid. Ignore the unrelated tail (zones and other state)."""
     magic, version, x0, y0, x1, y1 = struct.unpack_from(">4sI4i", data)
     if (
         magic != b"META"
-        or version not in (249, 250, 251)
+        or version not in FORMATS
         or min(x1 - x0, y1 - y0) < 0
         or (x1 - x0 + 1) * (y1 - y0 + 1) > 1000000
     ):
@@ -99,7 +100,9 @@ def house_type(names):
 def evidence(names, room_count, wood, metal, visited, explored):
     if not residential(names) or room_count > 20 or {"derelict", "empty"} & names:
         return 0
-    if wood < 2 or visited is False:
+    # Server chunks may contain newer barricades than the flags in map_meta.bin.
+    # Only use those flags to promote a wood-based candidate to high confidence.
+    if wood < 2:
         return 0
     if visited is True and explored is True and wood >= 3 and not metal:
         return 2

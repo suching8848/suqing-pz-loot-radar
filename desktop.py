@@ -43,6 +43,7 @@ from coverage_info import (
     preset_notes,
     set_preset_ignored,
 )
+from mod_panel import overview, show_mods
 from dialogs import Settings, load_prefs, save_prefs, show_report
 from discovery import Result, collect, heading, stamp
 from look import Motif, btn, col, grade_color, icon, logo, recolor, row, theme, txt
@@ -198,7 +199,7 @@ class Window(QMainWindow):
         top.addWidget(brand)
         top.addWidget(txt(TITLE, "brand"))
         top.addSpacing(12)
-        self.current = txt("B42.22.2    /    本地只读", "ghost")
+        self.current = txt("B42.23.0 · B42.22.2    /    本地只读", "ghost")
         self.current.setMinimumWidth(0)
         self.current.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.current, 1)
@@ -249,7 +250,7 @@ class Window(QMainWindow):
         hero.setMaximumHeight(288)
         lay = col(hero, 34, 10)
         lay.addStretch(1)
-        lay.addWidget(txt("PROJECT ZOMBOID    /    LOCAL MAP     04", "heroTag"))
+        lay.addWidget(txt("PROJECT ZOMBOID    /    LOCAL MAP     05", "heroTag"))
         lay.addWidget(txt("拖入存档，查找物资和设备", "hero"))
         lay.addWidget(
             txt(
@@ -417,6 +418,9 @@ class Window(QMainWindow):
         self.auto_b.toggled.connect(self.auto_toggle)
         self.auto_state()
         foot.addWidget(self.auto_b)
+        self.mod_status = btn("模组兼容", "", "", "flat")
+        self.mod_status.clicked.connect(lambda: show_mods(self))
+        foot.addWidget(self.mod_status)
         foot.addWidget(self.info)
         foot.addWidget(self.recheck)
         self.canvas.moved.connect(self.xy.setText)
@@ -845,7 +849,10 @@ class Window(QMainWindow):
                 self.auto_state("自动 · 已开", f"上次核对 {time.strftime('%H:%M:%S')}，未发现新变化。")
             self.auto_schedule()
             return
-        if any(prefs.get(k) != self.prefs.get(k) for k in ("game", "ratings", "keywords")):
+        if any(
+            prefs.get(k) != self.prefs.get(k)
+            for k in ("game", "workshop", "server_files", "device_rules", "ratings", "keywords")
+        ):
             self.auto_state("等待稳定", "筛选偏好已更改，将按新设置重新读取。")
             self.auto_schedule(3000)
             return
@@ -1029,6 +1036,8 @@ class Window(QMainWindow):
             f"{len(w.chunks):,} 区块   ·   容器 {w.stats['stacks']:,} 条   ·   散落 {w.stats['ground']:,} 件   ·   {cars}   ·   自动候选 {len(w.atlas.town.clues)} 栋   ·   {w.elapsed:.1f} 秒"
         )
         self.stats.setToolTip(self.stats.text())
+        self.mod_status.setText("模组兼容" + (f" ({w.profile.missing})" if w.profile.missing else ""))
+        self.mod_status.setToolTip(overview(w.profile))
         self.info.setText("扫描详情" + (f" ({len(w.warnings)})" if w.warnings else ""))
         self.info.setToolTip("\n".join(w.warnings) or "查看扫描统计与使用说明")
         entry = [str(w.path), w.root or None, w.dictionary or None]
@@ -1061,10 +1070,14 @@ class Window(QMainWindow):
             )
 
     def settings(self):
+        keys = ("game", "workshop", "device_rules")
+        previous = tuple(self.prefs.get(k, "") for k in keys)
         if Settings(self).exec():
             self.set_appearance()
             self.remember()
-            if self.w:
+            if self.w and previous != tuple(self.prefs.get(k, "") for k in keys):
+                self.refresh()
+            elif self.w:
                 for i in self.w.items.values():
                     i.apply(self.prefs)
                 for b in self.w.atlas.town.houses.values():
@@ -1412,7 +1425,7 @@ class Window(QMainWindow):
                 if QThread.currentThread().isInterruptionRequested():
                     raise Cancelled()
 
-            a.prepare(root, [w.items[i] for i in w.hits], notify)
+            a.prepare(root, [w.items[i] for i in w.hits], notify, w.profile)
             from discovery import pronunciation
 
             for j, rid in enumerate(w.hits):

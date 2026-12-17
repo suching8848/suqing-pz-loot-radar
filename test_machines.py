@@ -87,7 +87,7 @@ class MachineTests(unittest.TestCase):
     def test_false_positive_and_version(self):
         gen = machine(178, 0, "Generator")
         wrong = machine(178, 0, "Generator_Old")
-        for v in (249, 250, 251):
+        for v in (249, 250, 251, 253):
             for item in (gen[:10], gen[10:], dropped(content=gen), wrong, gen[:2] + b"\x12" + gen[3:]):
                 data = fixture({0: square(0, [item])}, v)
                 self.assertFalse([b for b in decode(data, (0, 0), {13: 1})[1] if b.group == "地图设备"])

@@ -4,16 +4,28 @@
 
 ## 简体中文
 
-在《僵尸毁灭工程》存档里搜索物资和已放置设备，定位到容器或散落物，筛选疑似幸存者屋，再按购物清单安排一次搜刮。适用于 **Project Zomboid B42.22.2**，界面为简体中文。只读本机文件，无需启动游戏或安装服务器模组。
+在《僵尸毁灭工程》存档里搜索物资和已放置设备，定位到容器或散落物，筛选疑似幸存者屋，再按购物清单安排一次搜刮。适用于 **Project Zomboid B42.23.0 和 B42.22.2**，界面为简体中文。只读本机文件，无需启动游戏或安装服务器模组。
 
-**v0.4.2 · Windows x64 · 单文件运行**  ·  [项目与发布记录](https://github.com/suching8848/suqing-pz-loot-radar/releases)
+**v0.5.2 · Windows x64 · 单文件运行**  ·  [项目与发布记录](https://github.com/suching8848/suqing-pz-loot-radar/releases)
 
-双击 `SuQingLootRadar-v0.4.2.exe`，把单人世界目录或自己有权读取的服务器备份拖入窗口。EXE 自带运行环境，无需安装 Python。地图和物品图标取自本机游戏与模组，底图缺失时可在设置里指定含 `media` 的游戏目录。
+双击 `SuQingLootRadar-v0.5.2.exe`，把单人世界目录或自己有权读取的服务器备份拖入窗口。EXE 自带运行环境，无需安装 Python。地图和物品图标取自本机游戏与模组，底图缺失时可在设置里指定含 `media` 的游戏目录。
 
-### v0.4.2 使用要点
+### v0.5.2 更新
+
+**升级过的世界可以直接打开。** 雷达能在同一份存档中读取格式 249、250、251 和 253 的区块，恢复新版区块内的物资和设备、车内物资、建筑探索记录及地下室入口。无需重新存档或手动删除缓存。首次打开会建立独立的新版缓存，保留已有的收藏、标记、清单和偏好。
+
+**模组按存档匹配。** 如果已解析区块、地图顺序、建筑、世界生成或地下室文件的文件头中出现格式 253，雷达按 B42.23.0 匹配本机资源。仅含旧格式时沿用 B42.22.2 的规则。底栏“扫描详情”显示本次匹配分支和各格式区块数量。这个分支用于筛选资源，无法证明存档所用的精确游戏补丁版本。
+
+若提示“暂不支持格式”，请核对雷达支持的版本。重新选择同一目录不能解决格式不兼容。文件确实缺失、损坏或数据库仍在写入时，仍会提示相应限制。
+
+### 使用要点
+
+**幸存者屋识别**　只要符合住宅条件且一楼外墙有至少 2 处木板封挡，雷达就会将其列入候选。即使服务器备份里的到访或探索标记为否、缺失或尚未跟上区块的变化，也能看到棕色“疑”。打开“建筑 → 幸存者屋”可直接查看每栋房屋的木板位置数。重新打开存档即可按新规则判断，已有搜刮标记和手动判断会保留。
 
 | 想做的事 | 操作 |
 | --- | --- |
+| 换电脑、换存档或找不到模组 | 点底栏“模组兼容”，核对名单来源，按需点“关联服务器 INI”或“资源设置”。 |
+| 找模组设备 | 进入“设备 → 模组设备”。可在“模组兼容”中切换到“设备规则”查看可识别的实体。 |
 | 找发电机、熔炉、织布机 | 打开“设备”，选择类别或输入关键词。点列表跳到设备，点“定位设备”查看所有筛选结果。 |
 | 忽略地图顺序提醒 | 若提示“地图顺序来自本机同名预设”，核对后可点黄条右侧的“忽略”。底栏“扫描详情”里可恢复。 |
 | 查看数据缺项 | 看到顶部“数据不全”时，点“查看缺项与补齐方法”。可以直接打开完整存档目录。 |
@@ -21,11 +33,53 @@
 | 找地下的物资 | 将楼层改为“仅地下室”，也能单选具体的负数楼层。选中物品后查看定位卡上的入口线索。 |
 | 跟踪存档变化 | 勾选窗口底栏的“自动刷新”。开关保存在本机，默认关闭。要立即重读可按 F5。 |
 
+### 不同存档使用不同模组
+
+打开底栏 **模组兼容**，也可以从“扫描详情”进入。默认按名单顺序列出来源，支持按名称、Mod ID、工坊编号搜索。切换筛选可看需处理的项目、重复来源、历史残留及设备规则。选中一行可核对本机路径和采用的分支。“导出 CSV”保存当前筛选的四列，省略本机路径。
+
+- **名单来源**　优先读取世界的 `mods.txt`。没有可用名单时，会尝试当前世界手动关联的 INI、压缩包里 `Server/<世界名>.ini` 或本机同名预设。找不到可用配置时显示“世界字典推断”，仅能推断仍有物品定义的来源，可能缺少地图、翻译、纯功能模组及实际加载顺序。个人主菜单启用名单不参与匹配。
+- **换电脑或使用服务器备份**　需要时点“关联服务器 INI”，选择与该存档配套的文件。只解析 `Mods`、`WorkshopItems`、`Map` 三项。关联路径按世界保存在本机。不要公开分享服务器 INI。点“自动识别”可撤销手动关联，“停用预设”会跳过服务器配置。配置与物品来源明显冲突时雷达会提示并跳过该配置。名单吻合仍无法证明云服和本机的模组文件完全一样。
+- **资源匹配**　自动发现 Steam 库和用户目录下的 `Zomboid/mods`。在设置中可指定游戏目录，以及额外的 Steam 库或 `steamapps/workshop/content/108600`。按启用顺序加载资源，同一模组先读 common，再读适用的版本目录。服务器提供工坊清单时仅采用清单中的来源，按清单顺序和库优先级选取。其余情况优先本地副本。重复来源可点选核对，版本不符表示找不到适合当前存档的分支或超出声明的游戏版本范围。不会订阅、安装、启停或执行模组脚本。
+- **同一世界，资源不同**　默认评级和分类依据物品 ID 与内置别名。手动评级和关键词仍优先，针对显示名的自定义关键词会受翻译影响。缺本机模组时，已识别的物品保留 ID、数量、坐标与导出，名称或图标可能简化，房间与建筑也可能缺失。请切到“全部评级”后按 ID 搜索。“本机资源待核对”可先检查设置和对应模组，无需立即重新下载存档。
+- **历史残留**　只有世界字典明确标为已移除的物品才按历史记录处理。面板显示每个旧 ID 与读取到的件数，物资、路线和导出排除这些记录。两次扫描中任一字典标为已移除的 ID 均跳过差额计算。
+- **刷新**　通过面板或设置更改路径后会重读当前存档。改动外部 INI、工坊资源或设备规则文件本身后，按 F5 重新读取。设备规则变化时会重新解析区块，首次读取大档可能需要几分钟。
+
+### 模组设备与自定义规则
+
+“设备 → 模组设备”可查找已保存的设备，地图用“机”标记。底栏“模组兼容 → 设备规则”列出当前世界适用的规则。内置 21 条规则覆盖 5 个模组中的部分设备。
+
+| Mod ID | 识别对象 |
+| --- | --- |
+| `Waterpipes` | 洒水器、水泵 |
+| `Chinesecuisine4213` | 肠粉蒸板机、啤酒和果酒酿造桶、白酒酿造缸、榨汁机、碾米机、过滤器 |
+| `TerziMasasi` | 普通与高级裁缝台 |
+| `SuQingFreshnessFridge` | 返鲜冰箱 |
+| `LULB42` | 九种传奇冰箱 |
+
+可在设置的“设备”栏选择 UTF-8 JSON 数组文件，清空路径恢复内置规则。以下示例对应虚构的双格压机，便于测试扩展格式。
+
+```json
+[
+  {
+    "mod": "DemoCraft",
+    "entity": "DemoCraft.LinenPress",
+    "name": "亚麻压机",
+    "tiledef": 6111,
+    "sheet": 1,
+    "layouts": [[[0, 1]], [[3], [2]]]
+  }
+]
+```
+
+`mod` 是 Mod ID，`entity` 是完整实体 ID，`name` 是显示名。`tiledef` 取模组声明的编号（1–16381），`sheet` 从 1 开始（最大 512）。`layouts` 依次列出每个朝向的矩形占地，按行从上到下、按列从左到右，每格写图块编号（0–511）。示例表示横排两格或竖排两格。文件上限 1 MiB、128 条，每种设备最多 16 个朝向，每个朝向最多 8×8 格。
+
+只有当前名单或可推断来源中包含对应模组，且区块中图块和实体标记都匹配时才识别。仅支持这种 B42 存储方式。冲突或无效的扩展规则会有提示，内置规则仍生效。模组改版、特殊脚本、自定义存储或不完整区块可能导致漏检。多格设备只识别部分格子时会标为待核实。
+
 ### 已放置的设备
 
 “设备”页列出已保存区块里的四种原版发电机、原始熔炉、熔炉、高炉、织布机和简易织布机。地图圆标分别用“电”“炉”“织”表示。按 Ctrl+F 输入名称、英文 ID、房间或坐标，按回车定位第一条。选好角色或自设参照点后，按水平距离排序。可复制坐标、设为地标，或点“导出列表”保存本次筛选的设备 CSV。
 
-设备与物资分别统计。要找装在容器或车辆里的发电机，请在“物资”页切换到“全部评级”。设备搜索不推测未保存区域的刷新点，也无法判断设备状态、能否搬走或是否可用。未覆盖模组新增的设备类型和其他工作台。
+设备与物资分别统计。要找装在容器或车辆里的发电机，请在“物资”页切换到“全部评级”。设备搜索不推测未保存区域的刷新点，也无法判断设备状态、能否搬走或是否可用。模组设备仅覆盖已启用规则。
 
 多格设备按占地、朝向和楼层合并。只识别到部分格子时标为“待核实”，坐标指向实际读到的一格。楼层不能确定时只提供 XY，只有区块信息时用问号标记区块中心。不同设备若标记重合，可从左侧逐条定位。
 
@@ -47,7 +101,7 @@
 | `players.db` | 缺少角色参照点。可用地图右键设置临时参照点。 |
 | `map_basements.bin` | 动态地下室房间和入口线索受限，区块内已识别的负数楼层仍可查。 |
 | `map_meta.bin` | 缺少探索状态，影响幸存者屋的判断。 |
-| `map_ver.bin` | 若也找不到可用的同名预设，地图顺序不确定，可能影响模组建筑和房间匹配。 |
+| `map_ver.bin` | 若也找不到可用的服务器配置，地图顺序不确定，可能影响模组建筑和房间匹配。 |
 | `map_worldgen.bin` | 改用世界名和字典识别世界，可能影响个人标记或新旧档对比。 |
 
 缺失提示表示对应结果有局限。部分存档本身就不含某些文件。工具不能判断从未保存过的区域是否有设备，也无法在首次导入时发现所有被删去的区块。
@@ -64,7 +118,7 @@
 
 大型存档首次使用本版会重建解析缓存。建议使用退出游戏或停服后取得的完整快照。自动检查依赖文件元数据，若文件内容变了但时间和大小均未变化，请点“强制重扫”。自动刷新仅更新当前存档的显示，不会下载程序更新。
 
-本版已通过 53 项自动化测试，并完成实际存档的离线扫描。窗口交互和游戏内位置仍待玩家验证。反馈问题时请隐去角色名、坐标和本机路径，避免公开上传存档、数据库、全量导出或缓存。
+本版已通过 79 项自动化测试，并完成实际存档的离线扫描。窗口交互和游戏内位置仍待玩家验证。反馈问题时请隐去角色名、坐标和本机路径，避免公开上传存档、数据库、全量导出或缓存。
 
 ### 先选你要做的事
 
@@ -88,10 +142,10 @@
 | 地图标记 | 含义 |
 |---|---|
 | 橙色“幸” | 高度疑似。符合住宅条件，已读到到访和全部房间探索标记，至少三个不同位置有一楼外墙木板，未计入金属封板。|
-| 棕色“疑” | 可能。符合住宅条件，至少两个不同位置有一楼外墙木板，到访记录未明确为否，但缺少其他佐证或有混合封板。|
+| 棕色“疑” | 可能。符合住宅条件且一楼外墙有至少 2 处独立木板封挡，但未达到高度疑似条件。即使到访标记为否，也保留候选。|
 | 绿色“幸” | 玩家在建筑详情手动确认。误报可选“排除误报”，之后仍可在“手动排除”中恢复“自动判断”。|
 
-自动判断要求卧室、卫生间、厨房或客厅的住宅组合，房间数不超过 20，排除带 empty 或 derelict 房间的建筑。门窗外侧或边缘同一平面位置重复封板只算一次，相邻两栋归属不清的位置不计。地图缺少 map_meta.bin 时只能给出“可能”。到访与探索标记也可能由游戏事件设置，无法证明玩家去过。玩家基地、其他事件和模组建筑可能误报，拆过板的幸存者屋也可能漏报。这里没有可靠的事件来源标识，也不能保证还有稀有物资。自动候选数量和手动修订后的数量可能不同。
+自动判断要求卧室、卫生间、厨房或客厅的住宅组合，房间数不超过 20，排除带 empty 或 derelict 房间的建筑。门窗外侧或边缘同一平面位置重复封板只算一次，相邻两栋归属不清的位置不计。服务器备份中的 `map_meta.bin` 和区块可能在不同时间保存。到访与探索标记仅用于提高置信度，缺少这些数据时最高标为“可能”。这些标记也可能由游戏事件设置，无法证明玩家去过。玩家基地、其他事件和模组建筑可能误报，拆过板的幸存者屋也可能漏报。这里没有可靠的事件来源标识，也不能保证还有稀有物资。自动候选数量和手动修订后的数量可能不同。
 
 ### 购物清单、路线与地标
 
@@ -117,7 +171,7 @@
 
 ### 首次使用
 
-1. 双击 `SuQingLootRadar-v0.4.2.exe`。也可以把一份存档直接拖到 EXE 图标上。主页列出最近打开、本机可发现的存档和桌面上的服务器面板备份。
+1. 双击 `SuQingLootRadar-v0.5.2.exe`。也可以把一份存档直接拖到 EXE 图标上。主页列出最近打开、本机可发现的存档和桌面上的服务器面板备份。
 2. 将世界文件夹、`map` 目录、`.tar.gz`、`.tgz`、`.tar` 或 `.zip` 拖到窗口。多世界包会让你选择一个世界。优先使用停服或退出游戏后保存的快照。
 3. 单独导入地图时，可将 `map` 和同一世界的 `WorldDictionary.bin` 或 `WorldDictionaryReadable.lua` 一起拖入。目录旁存在字典会自动读取。跨世界借用字典可能把物品全部识别错。
 4. 初始显示 S、SS、SSS。搜索、清空搜索框和切换关注都会保留评级。普通物品可先选“全部评级”。没有结果时可点“放宽筛选，保留搜索词”，这会同时显示已标记容器。点“重置”恢复默认筛选。
@@ -142,10 +196,10 @@
 
 ### 范围和兼容性
 
-- 支持 B42 常规区块格式 249、250、251。实际大档验证覆盖 249 和 251。区块完整性按文件长度和 CRC 检查。其余版本、调试格式或损坏区块会提示。仅有客户端空缓存、地图素材或缩略图时无法得出物品清单。
+- 支持 B42 常规区块格式 249、250、251 和 253。实际大档验证覆盖 249、251 和 253。格式 252 尚未验证，暂不读取。区块完整性按文件长度和 CRC 检查。其余版本、调试格式或损坏区块会提示。仅有客户端空缓存、地图素材或缩略图时无法得出物品清单。
 - 从世界字典、具名容器和独立摆放物结构识别物品。从区块内的高度位掩码、格子顺序及楼层边界推算位置。它并未完整反序列化游戏的每一种对象，可能漏检或误判。问号表示位置存在歧义，只有区块信息时标在 8×8 范围中点。
 - 车辆使用数据库里的车辆保存位置，车内物资与地图容器、散落物分别统计。未覆盖尸体、角色背包及包内的嵌套物资。存档里没有生成的物品无法预测。封板仅是线索，无法证明属于幸存者屋。
-- 优先读取存档地图顺序，缺失时参考本机同名联机预设。底图用本机游戏和工坊的 worldmap XML、lotheader 与存档地下室数据绘制，仅加载已保存区块周边。模组地图重叠、用户建造及资源版本差异可能造成偏差。缺少资源时可在设置中指定含 media 的游戏目录，刷新后生效。
+- 优先读取存档地图顺序，缺失时参考已核对的服务器配置。底图用本机游戏和工坊的 worldmap XML、lotheader 与存档地下室数据绘制，仅加载已保存区块周边。模组地图重叠、用户建造及资源版本差异可能造成偏差。缺少资源时可在设置中指定含 media 的游戏目录，刷新后生效。
 - 物品图标按需读取本机游戏和相关模组资源，后台加载期间先显示等级，找不到时使用通用分类图标。一个 ID 有多种贴图时取代表图，实际颜色以游戏内为准。工具不附带游戏贴图。
 - 名称来自本机中英文翻译及少量常用别名。翻译缺失时保留英文或物品 ID。定位以源文件为依据，名称与房间可用实际游戏核实。
 - F5 刷新。目录以区块修改时间和字节数快速筛选，发生变化时再比对内容摘要。压缩包按区块内容摘要复用。怀疑缓存不一致时点“强制重扫”。默认将偏好、最近路径、标记和解析缓存保存在 `%LOCALAPPDATA%\SuQingLootRadar`，不写回存档。没有联网、自动更新或上传功能。
@@ -162,19 +216,38 @@ python -m venv .venv
 .\.venv\Scripts\python.exe build.py
 ```
 
-离线校验命令为 `SuQingLootRadar-v0.4.2.exe --check "存档路径" "尚不存在的输出目录"`。成功时输出 summary.txt、ok.json、map.png、loot.csv、machines.csv、buildings.csv、survivors.csv 和私有校验缓存。有设备时还会输出 machines.png。此入口运行离线数据与组件测试。实际窗口交互和游戏内位置由使用者验收。
+离线校验命令为 `SuQingLootRadar-v0.5.2.exe --check "存档路径" "尚不存在的输出目录"`。成功时输出 summary.txt、ok.json、map.png、loot.csv、mods.csv、machines.csv、buildings.csv、survivors.csv 和私有校验缓存。有设备时还会输出 machines.png。此入口运行离线数据与组件测试。实际窗口交互和游戏内位置由使用者验收。
 
 ## English
 
-**SuQing PZ Loot Radar v0.4.2** is a local Windows x64 reader for Project Zomboid B42.22.2. Run `SuQingLootRadar-v0.4.2.exe` directly. Python and the GUI runtime are bundled. Drop a world directory, a map directory, ZIP, TAR, TGZ or TAR.GZ archive. Standalone maps require the matching world dictionary. No game process, server mod or online service is required. [Release history](https://github.com/suching8848/suqing-pz-loot-radar/releases)
+**SuQing PZ Loot Radar v0.5.2** is a local Windows x64 reader for Project Zomboid B42.23.0 and B42.22.2. Run `SuQingLootRadar-v0.5.2.exe` directly. Python and the GUI runtime are bundled. Drop a world directory, a map directory, ZIP, TAR, TGZ or TAR.GZ archive. Standalone maps require the matching world dictionary. No game process, server mod or online service is required. [Release history](https://github.com/suching8848/suqing-pz-loot-radar/releases)
 
-### New in v0.4.2
+### New in v0.5.2
+
+- Open upgraded worlds directly. The reader now handles format 253 alongside older map chunks and reads saved vehicles, building exploration flags and basement entrances. The first scan creates a separate cache and keeps existing favorites, marks, plans and preferences.
+- Each snapshot gets its own mod resource branch. Format 253 in decoded chunks or the headers for map order, building metadata, world generation or basements selects B42.23.0. Older worlds retain the B42.22.2 matching rules. Check 扫描详情 for the branch and chunk counts. This estimate cannot identify the exact game patch.
+- An unsupported format requires a compatible reader. Reopening the same directory will not fix it. Warnings for missing files, damage and pending database writes remain active.
+
+### Survivor houses in v0.5.1
+
+- Eligible homes with wooden barricades at two or more distinct ground-floor exterior positions now qualify as possible survivor houses, even if the visit or exploration flags are false or missing. Server metadata can lag behind saved chunks. A high-confidence result still requires at least three wooden positions, no metal barricades and positive visit and exploration flags for the building and all rooms.
+- Open 建筑 → 幸存者屋 to see the number of boarded positions. Reopening a save reuses the existing chunk cache. Manual confirmations and dismissals retain priority.
+
+### Mod support introduced in v0.5.0
+
+- Open 模组兼容 in the footer to check the current world's sources, search by Mod ID or Workshop ID and export the filtered rows. Click a row for the selected path and alternatives. The panel distinguishes missing files, incompatible game branches, duplicate providers and an unexpected Workshop source.
+- The reader prefers the save's `mods.txt`. A server INI can be linked per world using 关联服务器 INI. Automatic discovery checks a matching `Server/<world>.ini` inside the archive or a local preset. Only `Mods`, `Map` and `WorkshopItems` are used. Keep the INI private. With no usable list, 世界字典推断 indicates a partial inference from item owners. Maps, utilities and load order can be missing. The reader never installs mods or runs their scripts.
+- Settings support multiple Steam libraries, a manual game location, an additional Workshop folder and a data-only JSON file. Server Workshop lists restrict eligible providers. Local branch matching follows the selected snapshot and cannot verify the exact files on the live server. Press F5 after editing external files.
+- Item IDs drive default grades and categories. Missing local resources can change labels, icons and building matches. Search by full ID with all grades selected. Personal rating overrides still apply. Items explicitly marked removed in the world dictionary appear under 历史残留 and are excluded from loot and comparison totals.
+- 设备 → 模组设备 covers selected devices from five mods with 21 built-in rules. The JSON example above defines two orientations of a fictional two-tile press. Use the mod ID, full entity ID, display name, tile definition number, one-based sheet and row-major tile indices by orientation. Detection requires a matching mod, sprite and saved entity marker. Rules are limited to 128 entries and 1 MiB. A rule change can trigger a full rescan.
+
+### Map order and reminders
 
 - A server snapshot without `map_ver.bin` can use the map order in the local preset with the same name. Once all listed maps load, review the order with 查看详情. Press 忽略 to hide this notice for the same world and map order on this computer. Restore it from 扫描详情 → 恢复地图顺序提醒. Missing data, damaged files and failed refreshes still trigger warnings.
 
 ### Equipment and data coverage
 
-- Open 设备 to locate placed vanilla generators, furnaces and looms. Filter by family, name, entity ID, room or coordinates. Press Enter for the first result. The list supports copy, pins and filtered CSV export. The map uses 电, 炉 and 织. Partially identified footprints carry a warning. Missing floors stay unknown. For portable generators in containers, use 物资 and select all grades. Equipment is excluded from loot totals. Unseen territory, other workstations, mod-specific machines and device condition are outside this feature.
+- Open 设备 to locate placed vanilla generators, furnaces and looms. Filter by family, name, entity ID, room or coordinates. Press Enter for the first result. The list supports copy, pins and filtered CSV export. The map uses 电, 炉 and 织. Partially identified footprints carry a warning. Missing floors stay unknown. For portable generators in containers, use 物资 and select all grades. Equipment is excluded from loot totals. Unseen territory, unsupported machines and device condition remain outside this feature.
 - Prefer a complete world snapshot. Selecting the original `map` directory also checks its parent. A detached `map` requires a dictionary from the same world. A 数据不全 banner explains missing vehicle inventories, player positions, basement entrances, exploration records, map order or world identity. Open 查看缺项与补齐方法 for details and recovery. A missing database cannot establish zero results. Restore matching files from the same snapshot and press F5. Automatic refresh keeps the previous result when new gaps appear.
 
 ### Other features
@@ -189,8 +262,8 @@ The Chinese interface provides an offline vector map, Chinese/English/ID search,
 
 Add item quantities to the shopping list and choose any personal waypoints. The planner combines pickups in one building, skips marked locations and reports unmet quantities. It uses estimated straight-line distances from the selected reference or map center, with up to 60 stops per trip. It does not check roads, obstacles or access. Review pickup details for each pickup and export the itinerary as text. Pins, reviews and lists are saved locally per world.
 
-The parser targets ordinary chunk formats 249–251. Formats 249 and 251 were checked on actual saves. Identifiable containers and world items are counted. The reader estimates tile and floor boundaries and may miss or misplace records. Question marks indicate uncertain positions. Vehicle coordinates refer to the vehicle. Contents of nested bags, player inventories and corpse inventories are outside this release. Missing coverage is reported separately from quantity decreases. The map uses local game and Workshop resources, which may differ from the server.
+The parser supports ordinary chunk formats 249, 250, 251 and 253. Real saves covered 249, 251 and 253. Format 252 remains unverified and is skipped. Identifiable containers and world items are counted. The reader estimates tile and floor boundaries and may miss or misplace records. Question marks indicate uncertain positions. Vehicle coordinates refer to the vehicle. Contents of nested bags, player inventories and corpse inventories are outside this release. Missing coverage is reported separately from quantity decreases. The map uses local game and Workshop resources, which may differ from the server.
 
-All 53 automated tests passed and the packaged reader completed an offline scan of a real save. Desktop interactions and survivor house predictions still need in-game or hands-on confirmation. Only open backups you have permission to read. Remove names, coordinates and local paths from issue reports. Keep raw saves, databases, caches and full exports private.
+All 79 automated tests passed and the packaged reader completed an offline scan of a real save. Desktop interactions and survivor house predictions still need in-game or hands-on confirmation. Only open backups you have permission to read. Remove names, coordinates and local paths from issue reports. Keep raw saves, databases, caches and full exports private.
 
 Build with Python 3.13 and the commands above. `--check INPUT NEW_DIRECTORY` runs a headless scan, exports a map and report, and creates a private test cache. The package does not include game assets or saves. See [third-party components and source links](THIRD_PARTY_NOTICES.md).

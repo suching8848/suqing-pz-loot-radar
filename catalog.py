@@ -15,6 +15,7 @@ GUIDES = {
     "LD.LDMagLegendary": "传奇行李袋制作指南",
     "LUL.LegendaryUtilityToolsMag": "传奇实用工具制作指南",
     "Base.ElectronicsMag4": "发电机使用指南",
+    "LC.LC_HeadLight": "传奇棒球帽头灯",
 }
 ROOMS = dict(
     livingroom="客厅",
@@ -145,7 +146,9 @@ def level_name(z):
     return ("地下 " + str(-z) if z < 0 else str(z + 1)) + " 层"
 
 
-def grade_of(code, name):
+def grade_of(code, name=""):
+    # A display name can vary by installation. Only canonical identifiers and built-in aliases set the default.
+    name = GUIDES.get(code, "")
     key = code.split(".", 1)[-1].lower()
     text = key + " " + name.lower()
     book = bool(

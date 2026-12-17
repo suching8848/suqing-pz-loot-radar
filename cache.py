@@ -3,12 +3,15 @@
 import hashlib
 import json
 import sqlite3
-from contextlib import contextmanager, closing
 from collections import Counter
+from contextlib import closing, contextmanager
+
 from chunks import Box, decode
 from sources import InvalidSave
+from version import FORMATS
 
-SCHEMA = 8
+# Keep 253 payloads out of the older reader, which trusts cache hits.
+SCHEMA = 9
 
 
 def unpack(raw):
@@ -28,12 +31,14 @@ def pack(boxes):
 
 
 @contextmanager
-def store(folder, uid, ids, reset):
+def store(folder, uid, ids, reset, device_key=""):
     if not folder:
         yield None
         return
     folder.mkdir(exist_ok=True, parents=True)
     key = hashlib.sha256(str(SCHEMA).encode())
+    if device_key:
+        key.update(("devices-1:" + device_key).encode())
     for rid, (code, mod) in sorted(ids.items()):
         key.update(f"{rid}={code}\0{mod}\n".encode())
     with closing(
@@ -64,7 +69,7 @@ def scan_map(source, ids, progress, db):
     if db:
         for x, y, stamp, h, v, raw in db.execute("select * from chunks"):
             xy = x, y
-            if xy not in source.files:
+            if xy not in source.files or v not in FORMATS:
                 continue
             if source.stamps and stamp and source.stamps.get(xy) == stamp:
                 seen.add(xy)
@@ -88,7 +93,7 @@ def scan_map(source, ids, progress, db):
             boxes = unpack(raw)
             same += 1
         else:
-            v, boxes, error = decode(d, xy, ids)
+            v, boxes, error = decode(d, xy, ids, source.profile.devices if source.profile else None)
             if error:
                 errors[error] += 1
                 if db:

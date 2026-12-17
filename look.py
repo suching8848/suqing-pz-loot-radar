@@ -150,7 +150,12 @@ class Motif(QWidget):
             dx = i * 14
             path = QPainterPath(QPointF(w - 85 - dx, -10))
             path.cubicTo(
-                w + 35 - dx, 90, w - 255 - dx * 0.58, 62 + dx * 0.25, w - 120 - dx * 0.86, 158 + dx * 0.26
+                w + 35 - dx,
+                90,
+                w - 255 - dx * 0.58,
+                62 + dx * 0.25,
+                w - 120 - dx * 0.86,
+                158 + dx * 0.26,
             )
             path.cubicTo(
                 w - 25 - dx * 0.92,
@@ -217,6 +222,9 @@ QComboBox QAbstractItemView,QMenu {background:white;border:1px solid #cfdbd9;out
 QMenu::item {padding:7px 25px 7px 13px;border-radius:4px;}
 QMenu::item:selected {background:#e1f3ed;}
 QMenu::separator {background:#dae5e2;height:1px;margin:4px;}
+QTableWidget {background:#fff;border:1px solid #cbd9d8;border-radius:6px;outline:0;selection-background-color:#def3ed;selection-color:#136557;}
+QTableWidget::item {padding:3px 6px;}
+QHeaderView::section {background:#edf1f0;color:#256965;padding:7px;border:0;font-weight:600;}
 QListView {border:0;outline:0;background:white;selection-background-color:#e5f4ef;selection-color:#14554e;}
 QListWidget#saves {border:1px solid #d4e0de;border-radius:10px;background:white;padding:4px;}
 QListWidget#saves::item {height:40px;padding-left:10px;border-radius:6px;}

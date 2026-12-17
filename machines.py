@@ -1,4 +1,4 @@
-"""B42 placed machines. Use both the serialized object and the matching vanilla entity ID."""
+"""B42 placed machines. Use both the serialized object and the matching entity ID."""
 
 from __future__ import annotations
 
@@ -107,6 +107,11 @@ class Machine:
     source: str
     expected: int
     parts: set = field(default_factory=set)
+    mod: str = ""
+
+    @property
+    def full_id(self):
+        return self.code if self.mod else "Base." + self.code
 
     @property
     def position(self):
@@ -132,13 +137,25 @@ class Machine:
 
     @property
     def tooltip(self):
-        return f"{self.name}    {self.coords}\n{self.state}  ·  Base.{self.code}\n{self.source}"
+        return f"{self.name}    {self.coords}\n{self.state}  ·  {self.full_id}\n{self.source}"
 
 
 def record(world, xy, b):
     cx, cy = xy
-    code, orientation, dx, dy, expected, _ = SPRITES[int(b.extra)]
-    family, name = NAMES[code]
+    sprite = int(b.extra)
+    owner = ""
+    if sprite in SPRITES:
+        code, orientation, dx, dy, expected, _ = SPRITES[sprite]
+        family, name = NAMES[code]
+    else:
+        devices = world.profile.devices
+        if sprite not in devices.parts:
+            return
+        code, orientation, dx, dy, expected, _ = devices.parts[sprite]
+        if code != b.kind:
+            return
+        family, name = "模组设备", devices.titles[code]
+        owner = devices.owners[code]
     # Never join uncertain floors. The displayed point is always an observed tile.
     if b.z is None:
         key = f"{code}/{cx}/{cy}@{b.start}"
@@ -161,6 +178,7 @@ def record(world, xy, b):
             f"map/{cx}/{cy}.bin @ {b.start}",
             expected,
             m.parts if m else set(),
+            owner,
         )
     world.machines[key].parts.add((dy, dx))
 
@@ -171,7 +189,7 @@ def filtered(world, query="", family=""):
     def match(m):
         if family and m.family != family:
             return False
-        label = f"{m.family} {m.name} Base.{m.code} {m.room} {m.coords}".casefold()
+        label = f"{m.family} {m.name} {m.full_id} {m.mod} {m.room} {m.coords}".casefold()
         return all(word in label for word in words)
 
     return sorted(
@@ -190,6 +208,7 @@ def export_machines(path, devices, origin):
                 "分类",
                 "设备",
                 "实体 ID",
+                "模组 ID",
                 "X",
                 "Y",
                 "Z",
@@ -206,8 +225,9 @@ def export_machines(path, devices, origin):
             out.writerow(
                 [
                     m.family,
-                    m.name,
-                    "Base." + m.code,
+                    safe(m.name),
+                    safe(m.full_id),
+                    safe(m.mod or "pz-vanilla"),
                     m.x,
                     m.y,
                     m.z,

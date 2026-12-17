@@ -80,7 +80,10 @@ def compare(old, new, progress=lambda *args: None):
         return {w.items[rid].code: ls for rid, ls in w.hits.items()}
 
     before, after = groups(old), groups(new)
-    codes = sorted(before.keys() | after.keys())
+    historical = {w.items[r].code for w in (old, new) for r in w.profile.removed}
+    if historical.intersection(before.keys() | after.keys()):
+        d.caveats.append("任一快照标为已移除的物品不计入增减。")
+    codes = sorted((before.keys() | after.keys()) - historical)
     for ix, code in enumerate(codes):
         if ix % 256 == 0:
             progress(99, f"对比物资数量 · {ix:,} / {len(codes):,}")
